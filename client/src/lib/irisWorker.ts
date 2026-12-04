@@ -1092,25 +1092,39 @@ function calendarWriteParams(calendarId: string) {
   return params.toString();
 }
 
-export function googleCalendarCreate(event: Record<string, unknown>, confirm = false, calendarId = "primary") {
+export type GoogleCalendarApprovalInput = {
+  method: "POST" | "PATCH" | "DELETE";
+  calendarId: string;
+  eventId?: string;
+  payload?: Record<string, unknown> | null;
+};
+
+export function googleCalendarApprove(input: GoogleCalendarApprovalInput) {
+  return request<{ approvalToken: string; expiresInSeconds: number }>("/google/calendar/approvals", {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+export function googleCalendarCreate(event: Record<string, unknown>, approvalToken: string, calendarId = "primary") {
   return request<GoogleCalendarEvent>(`/google/calendar/events?${calendarWriteParams(calendarId)}`, {
     method: "POST",
-    headers: { "X-Iris-Confirm": String(confirm) },
+    headers: { "X-Iris-Approval": approvalToken },
     body: JSON.stringify(event),
   });
 }
 
-export function googleCalendarUpdate(id: string, event: Record<string, unknown>, confirm = false, calendarId = "primary") {
+export function googleCalendarUpdate(id: string, event: Record<string, unknown>, approvalToken: string, calendarId = "primary") {
   return request<GoogleCalendarEvent>(`/google/calendar/events/${encodeURIComponent(id)}?${calendarWriteParams(calendarId)}`, {
     method: "PATCH",
-    headers: { "X-Iris-Confirm": String(confirm) },
+    headers: { "X-Iris-Approval": approvalToken },
     body: JSON.stringify(event),
   });
 }
 
-export function googleCalendarDelete(id: string, confirm = false, calendarId = "primary") {
+export function googleCalendarDelete(id: string, approvalToken: string, calendarId = "primary") {
   return request<{ ok?: boolean }>(`/google/calendar/events/${encodeURIComponent(id)}?${calendarWriteParams(calendarId)}`, {
     method: "DELETE",
-    headers: { "X-Iris-Confirm": String(confirm) },
+    headers: { "X-Iris-Approval": approvalToken },
   });
 }

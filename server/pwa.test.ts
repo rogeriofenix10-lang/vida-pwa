@@ -9,15 +9,16 @@ describe("VIDA PWA metadata", () => {
     ) as {
       display: string;
       start_url: string;
-      icons: Array<{ sizes: string; type: string }>;
+      icons: Array<{ src: string; sizes: string; type: string; purpose?: string }>;
     };
 
     expect(manifest.display).toBe("standalone");
     expect(manifest.start_url).toBe("/");
     expect(manifest.icons).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ sizes: "192x192", type: "image/png" }),
-        expect.objectContaining({ sizes: "512x512", type: "image/png" }),
+        expect.objectContaining({ src: "/icons/iris-192-v2.png", sizes: "192x192", type: "image/png", purpose: "any" }),
+        expect.objectContaining({ src: "/icons/iris-512-v2.png", sizes: "512x512", type: "image/png", purpose: "any" }),
+        expect.objectContaining({ src: "/icons/iris-512-maskable-v2.png", sizes: "512x512", type: "image/png", purpose: "maskable" }),
       ]),
     );
   });
@@ -34,8 +35,11 @@ describe("VIDA PWA metadata", () => {
   it("keeps API and diagnostic requests outside the cache strategy", () => {
     const serviceWorker = readFileSync(resolve(process.cwd(), "client/public/sw.js"), "utf8");
 
-    expect(serviceWorker).toContain("/icons/iris-192.png");
-    expect(serviceWorker).toContain("/icons/iris-512.png");
+    expect(serviceWorker).toContain("iris-pwa-v7-iris-brand-approval");
+    expect(serviceWorker).toContain("/iris-eye.jpg");
+    expect(serviceWorker).toContain("/icons/iris-192-v2.png");
+    expect(serviceWorker).toContain("/icons/iris-512-v2.png");
+    expect(serviceWorker).toContain("/icons/iris-512-maskable-v2.png");
     expect(serviceWorker).toContain('url.pathname.startsWith("/api/")');
     expect(serviceWorker).toContain('url.pathname.startsWith("/__manus__/")');
     expect(serviceWorker).toContain('url.pathname.startsWith("/manus-storage/")');

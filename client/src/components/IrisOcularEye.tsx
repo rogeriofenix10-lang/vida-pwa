@@ -7,7 +7,7 @@ interface IrisOcularEyeProps {
 
 /**
  * Componente visual oficial da Íris Ocular da Iris IA.
- * Enquadra a imagem real /image.png em uma área perfeitamente circular,
+ * Enquadra a imagem de marca /iris-eye.jpg em uma área perfeitamente circular,
  * garantindo recorte de cantos retangulares e preenchimento total.
  */
 export default function IrisOcularEye({ className = "", onClick }: IrisOcularEyeProps) {
@@ -28,7 +28,7 @@ export default function IrisOcularEye({ className = "", onClick }: IrisOcularEye
     >
       <div className="iris54-ocular-eye-frame">
         <img
-          src="/image.png"
+          src="/iris-eye.jpg"
           alt="Íris Ocular Tecnológica Azul da Iris IA"
           className="iris54-ocular-eye-img"
           draggable={false}

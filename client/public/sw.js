@@ -1,6 +1,6 @@
 // Iris PWA — cache local básico; APIs e arquivos privados nunca são interceptados.
-const CACHE_NAME = "iris-pwa-v6-private-cache-guard";
-const APP_SHELL = ["/", "/manifest.webmanifest", "/iris.svg", "/icons/iris-192.png", "/icons/iris-512.png"];
+const CACHE_NAME = "iris-pwa-v7-iris-brand-approval";
+const APP_SHELL = ["/", "/manifest.webmanifest", "/iris-eye.jpg", "/icons/iris-192-v2.png", "/icons/iris-512-v2.png", "/icons/iris-512-maskable-v2.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

@@ -323,13 +323,12 @@
 .iris54-ocular-eye-img,
 .iris54-ocular-eye-svg {
   position: absolute;
-  width: 154%;
-  height: 112%;
+  width: 100%;
+  height: 100%;
   max-width: none;
   max-height: none;
-  left: -23.7%;
-  top: -13.4%;
-  object-fit: cover;
+  inset: 0;
+  object-fit: contain;
   display: block;
   pointer-events: none;
 }

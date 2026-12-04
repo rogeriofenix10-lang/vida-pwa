@@ -35,6 +35,34 @@ function fakeD1() {
   return { prepare, bindings, batch: vi.fn(async () => ({ success: true })) };
 }
 
+function approvalD1() {
+  const rows = new Map<string, Record<string, unknown>>();
+  const prepare = vi.fn((sql: string) => ({
+    bind: (...params: unknown[]) => ({
+      run: async () => {
+        if (sql.startsWith("INSERT INTO iris_calendar_action_approvals")) {
+          const [hash, userId, sessionHash, method, calendarId, eventId, payloadHash, , expiresAt] = params;
+          if (rows.has(String(hash))) return { success: true, meta: { changes: 0 } };
+          rows.set(String(hash), { userId, sessionHash, method, calendarId, eventId, payloadHash, expiresAt, consumedAt: null });
+          return { success: true, meta: { changes: 1 } };
+        }
+        if (sql.startsWith("UPDATE iris_calendar_action_approvals")) {
+          const [consumedAt, hash, userId, sessionHash, method, calendarId, eventId, payloadHash, now] = params;
+          const row = rows.get(String(hash));
+          const valid = row && row.userId === userId && row.sessionHash === sessionHash && row.method === method &&
+            row.calendarId === calendarId && row.eventId === eventId && row.payloadHash === payloadHash &&
+            row.consumedAt === null && Number(row.expiresAt) > Number(now);
+          if (!valid) return { success: true, meta: { changes: 0 } };
+          row.consumedAt = consumedAt;
+          return { success: true, meta: { changes: 1 } };
+        }
+        return { success: true, meta: { changes: 1 } };
+      },
+    }),
+  }));
+  return { prepare, rows, batch: vi.fn(async () => ({ success: true })) };
+}
+
 function authHeaders(token: string, extra: Record<string, string> = {}) {
   return { Authorization: `Bearer ${token}`, ...extra };
 }
@@ -47,6 +75,15 @@ async function login(env: Record<string, unknown>, origin?: string) {
   }), env);
   const body = await response.json();
   return { response, body } as { response: Response; body: { ok: boolean; token: string; expiresIn: number; expiresAt: string } };
+}
+
+async function requestCalendarApproval(env: Record<string, unknown>, token: string, payload: Record<string, unknown>, origin = productionOrigin) {
+  const response = await worker.fetch(new Request("https://worker.test/google/calendar/approvals", {
+    method: "POST",
+    headers: { ...authHeaders(token, { Origin: origin }), "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }), env);
+  return { response, body: await response.json() as { approvalToken?: string; expiresInSeconds?: number; error?: string } };
 }
 
 describe("Iris Worker security repair", () => {
@@ -137,11 +174,12 @@ describe("Iris Worker security repair", () => {
 
   it("serves CORS preflight and does not allow preview or unrelated origins", async () => {
     const preflight = await worker.fetch(new Request("https://worker.test/", {
-      method: "OPTIONS", headers: { Origin: productionOrigin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type" },
+      method: "OPTIONS", headers: { Origin: productionOrigin, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "authorization,content-type,x-iris-approval" },
     }), {});
     expect(preflight.status).toBe(204);
     expect(preflight.headers.get("access-control-allow-origin")).toBe(productionOrigin);
     expect(preflight.headers.get("access-control-allow-headers")).toContain("authorization");
+    expect(preflight.headers.get("access-control-allow-headers")).toContain("x-iris-approval");
 
     const preview = "https://pr-123.gentle-bread-2f69.pages.dev";
     const denied = await worker.fetch(new Request("https://worker.test/", { method: "OPTIONS", headers: { Origin: preview } }), {});
@@ -153,7 +191,7 @@ describe("Iris Worker security repair", () => {
     expect(unrelated.headers.get("access-control-allow-origin")).toBeNull();
   });
 
-  it.each(["PATCH", "DELETE"])("requires explicit confirmation for authenticated Calendar %s without calling Google", async method => {
+  it.each(["PATCH", "DELETE"])("requires one-time approval for authenticated Calendar %s without calling Google", async method => {
     const fetchMock = vi.fn();
     vi.stubGlobal("fetch", fetchMock);
     const { body } = await login({ IRIS_ACCESS_SECRET: testSecret });
@@ -163,7 +201,7 @@ describe("Iris Worker security repair", () => {
       ...(method === "PATCH" ? { body: JSON.stringify({ summary: "Teste" }) } : {}),
     }), { IRIS_ACCESS_SECRET: testSecret });
     expect(response.status).toBe(409);
-    expect((await response.json()).error).toBe("CONFIRMATION_REQUIRED");
+    expect((await response.json()).error).toBe("APPROVAL_REQUIRED");
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
@@ -188,7 +226,7 @@ describe("Iris Worker security repair", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("executes a confirmed Calendar edit only against the mocked Google path", async () => {
+  it("requires a one-time approval bound to a Calendar payload and consumes it exactly once", async () => {
     const kv = memoryKV({
       "session:calendar": JSON.stringify({ access_token: "fictional-access-token", refresh_token: "fictional-refresh-token", expires_at: Date.now() + 3600000 }),
     });
@@ -202,18 +240,86 @@ describe("Iris Worker security repair", () => {
       });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const env = { IRIS_ACCESS_SECRET: testSecret, IRIS_GMAIL_OAUTH: kv };
-    const { body } = await login(env);
-    const response = await worker.fetch(new Request("https://worker.test/google/calendar/events/event-42", {
+    const env = { IRIS_ACCESS_SECRET: testSecret, IRIS_GMAIL_OAUTH: kv, IRIS_DB: approvalD1() };
+    const { body } = await login(env, productionOrigin);
+    const path = "https://worker.test/google/calendar/events/event-42";
+    const payload = { summary: "Atualizado" };
+    const unapproved = await worker.fetch(new Request(path, {
       method: "PATCH",
-      headers: { ...authHeaders(body.token, { "X-Iris-Confirm": "true" }), "Content-Type": "application/json" },
-      body: JSON.stringify({ summary: "Atualizado" }),
+      headers: { ...authHeaders(body.token, { Origin: productionOrigin, "X-Iris-Confirm": "true" }), "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }), env);
+    expect(unapproved.status).toBe(409);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const approval = await requestCalendarApproval(env, body.token, {
+      method: "PATCH", calendarId: "primary", eventId: "event-42", payload,
+    });
+    expect(approval.response.status).toBe(201);
+    expect(approval.body.approvalToken).toMatch(/^[A-Za-z0-9_-]{40,60}$/);
+    expect(approval.body.expiresInSeconds).toBe(300);
+
+    const mismatched = await worker.fetch(new Request(path, {
+      method: "PATCH",
+      headers: { ...authHeaders(body.token, { Origin: productionOrigin, "X-Iris-Approval": approval.body.approvalToken! }), "Content-Type": "application/json" },
+      body: JSON.stringify({ summary: "Outro evento" }),
+    }), env);
+    expect(mismatched.status).toBe(409);
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    const response = await worker.fetch(new Request(path, {
+      method: "PATCH",
+      headers: { ...authHeaders(body.token, { Origin: productionOrigin, "X-Iris-Approval": approval.body.approvalToken! }), "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     }), env);
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledTimes(2);
     expect(String(fetchMock.mock.calls[0][0])).toBe("https://www.googleapis.com/calendar/v3/users/me/calendarList/primary?fields=id,summary,accessRole");
     expect(String(fetchMock.mock.calls[1][0])).toBe("https://www.googleapis.com/calendar/v3/calendars/primary/events/event-42");
     expect(fetchMock.mock.calls[1][1]?.method).toBe("PATCH");
+
+    const replay = await worker.fetch(new Request(path, {
+      method: "PATCH",
+      headers: { ...authHeaders(body.token, { Origin: productionOrigin, "X-Iris-Approval": approval.body.approvalToken! }), "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }), env);
+    expect(replay.status).toBe(409);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("requires separate one-time approvals to create and delete Calendar events", async () => {
+    const kv = memoryKV({
+      "session:calendar": JSON.stringify({ access_token: "fictional-access-token", refresh_token: "fictional-refresh-token", expires_at: Date.now() + 3600000 }),
+    });
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      return new Response(JSON.stringify(url.includes("/calendarList/")
+        ? { id: "primary", summary: "Principal", accessRole: "writer" }
+        : { id: "event-42", summary: "Compromisso" }), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const env = { IRIS_ACCESS_SECRET: testSecret, IRIS_GMAIL_OAUTH: kv, IRIS_DB: approvalD1() };
+    const { body } = await login(env, productionOrigin);
+    const event = { summary: "Compromisso", start: { dateTime: "2026-12-04T14:00:00-03:00" }, end: { dateTime: "2026-12-04T15:00:00-03:00" } };
+    const createApproval = await requestCalendarApproval(env, body.token, { method: "POST", calendarId: "primary", payload: event });
+    const created = await worker.fetch(new Request("https://worker.test/google/calendar/events?calendarId=primary", {
+      method: "POST",
+      headers: { ...authHeaders(body.token, { Origin: productionOrigin, "X-Iris-Approval": createApproval.body.approvalToken! }), "Content-Type": "application/json" },
+      body: JSON.stringify(event),
+    }), env);
+    expect(createApproval.response.status).toBe(201);
+    expect(created.status).toBe(200);
+
+    const deleteApproval = await requestCalendarApproval(env, body.token, { method: "DELETE", calendarId: "primary", eventId: "event-42", payload: null });
+    const deleted = await worker.fetch(new Request("https://worker.test/google/calendar/events/event-42?calendarId=primary", {
+      method: "DELETE",
+      headers: authHeaders(body.token, { Origin: productionOrigin, "X-Iris-Approval": deleteApproval.body.approvalToken! }),
+    }), env);
+    expect(deleteApproval.response.status).toBe(201);
+    expect(deleted.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock.mock.calls[1][1]?.method).toBe("POST");
+    expect(fetchMock.mock.calls[3][1]?.method).toBe("DELETE");
   });
 
   it("rejects reversed Calendar windows and annotates read results with their calendar identity and role", async () => {
@@ -262,13 +368,18 @@ describe("Iris Worker security repair", () => {
         : new Response(JSON.stringify({ id: "event-42" }), { status: 200, headers: { "Content-Type": "application/json" } });
     });
     vi.stubGlobal("fetch", fetchMock);
-    const env = { IRIS_ACCESS_SECRET: testSecret, IRIS_GMAIL_OAUTH: kv };
-    const { body } = await login(env);
+    const env = { IRIS_ACCESS_SECRET: testSecret, IRIS_GMAIL_OAUTH: kv, IRIS_DB: approvalD1() };
+    const { body } = await login(env, productionOrigin);
+    const payload = { summary: "Teste confirmado" };
+    const approval = await requestCalendarApproval(env, body.token, {
+      method: "PATCH", calendarId: "team@group.calendar.google.com", eventId: "event-42", payload,
+    });
     const response = await worker.fetch(new Request("https://worker.test/google/calendar/events/event-42?calendarId=team%40group.calendar.google.com", {
       method: "PATCH",
-      headers: { ...authHeaders(body.token, { "X-Iris-Confirm": "true" }), "Content-Type": "application/json" },
-      body: JSON.stringify({ summary: "Teste confirmado" }),
+      headers: { ...authHeaders(body.token, { Origin: productionOrigin, "X-Iris-Approval": approval.body.approvalToken! }), "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
     }), env);
+    expect(approval.response.status).toBe(201);
     expect(response.status).toBe(403);
     expect((await response.json()).error).toContain("nenhuma alteração foi enviada");
     expect(fetchMock).toHaveBeenCalledTimes(1);

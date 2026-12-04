@@ -37,11 +37,12 @@ if (existsSync(manifestPath)) {
 }
 const serviceWorkerPath = resolve(output, "sw.js");
 if (existsSync(serviceWorkerPath)) {
+  const appShell = '["./", "./manifest.webmanifest", "./iris-eye.jpg", "./icons/iris-192-v2.png", "./icons/iris-512-v2.png", "./icons/iris-512-maskable-v2.png"]';
   writeFileSync(
     serviceWorkerPath,
     readFileSync(serviceWorkerPath, "utf8").replace(
-      '["/", "/manifest.webmanifest", "/iris.svg", "/icons/iris-192.png", "/icons/iris-512.png"]',
-      '["./", "./manifest.webmanifest", "./iris.svg", "./icons/iris-192.png", "./icons/iris-512.png"]',
+      /const APP_SHELL = \[[^\]]*\];/,
+      `const APP_SHELL = ${appShell};`,
     ),
   );
 }

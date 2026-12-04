@@ -8,9 +8,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { gmailStatus, googleCalendarStatus, googleDriveStatus, isIrisAccessUnlocked, isIrisRemoteModeEnabled, startGoogleOAuth } from "@/lib/irisWorker";
 
 const GOOGLE = [
-  { product: "gmail" as const, label: "Gmail", description: "Análise de e-mails e sugestões. Acesso somente para leitura; envio permanece bloqueado." },
+  { product: "gmail" as const, label: "Gmail", description: "Consulta somente quando você pedir; metadados sob consulta e conteúdo apenas se solicitar a leitura. Envio, resposta e exclusão permanecem bloqueados." },
   { product: "drive" as const, label: "Google Drive", description: "Análise e sugestões de organização. Alterações permanecem bloqueadas." },
-  { product: "calendar" as const, label: "Google Calendar", description: "Consulta de agenda. Criação/alteração de eventos exige aprovação." },
+  { product: "calendar" as const, label: "Google Calendar", description: "Consulta após abrir a Agenda ou pedir uma busca. Criar, editar ou excluir exige confirmação específica e autorização de uso único." },
 ];
 const META = [
   { product: "whatsapp" as const, label: "WhatsApp", description: "Mensagens autorizadas. A IRIS nunca envia sem aprovação." },
@@ -18,6 +18,7 @@ const META = [
   { product: "facebook" as const, label: "Facebook", description: "Leitura de páginas; publicações permanecem sob aprovação." },
 ];
 const GOOGLE_PRODUCTS = ["google:gmail", "google:drive", "google:calendar"] as const;
+const GOOGLE_PRODUCT_SET = new Set<string>(GOOGLE_PRODUCTS);
 
 export default function Connections() {
   const { isAuthenticated } = useAuth();
@@ -29,6 +30,7 @@ export default function Connections() {
     () => isIrisRemoteModeEnabled() && isIrisAccessUnlocked(),
   );
   const [googleOAuthPending, setGoogleOAuthPending] = useState(false);
+  const [googleStatusLoading, setGoogleStatusLoading] = useState(false);
   const [workerGoogleConnections, setWorkerGoogleConnections] = useState<Set<string>>(() => new Set());
   const [googleStatusWarning, setGoogleStatusWarning] = useState("");
   const failedReads = useRef({ policy: false, integrations: false });
@@ -42,8 +44,10 @@ export default function Connections() {
     if (!remoteAccessUnlocked) {
       setWorkerGoogleConnections(new Set());
       setGoogleStatusWarning("");
+      setGoogleStatusLoading(false);
       return;
     }
+    setGoogleStatusLoading(true);
     const results = await Promise.allSettled([
       gmailStatus(),
       googleDriveStatus(),
@@ -61,6 +65,7 @@ export default function Connections() {
         ? "Não foi possível confirmar o status de todas as conexões Google. Verifique o acesso remoto e atualize a página."
         : "",
     );
+    setGoogleStatusLoading(false);
   }, [remoteAccessUnlocked]);
 
   useEffect(() => {
@@ -102,7 +107,9 @@ export default function Connections() {
   }, [policy.refetch, integrations.refetch]);
 
   const connected = new Set([
-    ...(integrations.data?.connected ?? []).map((x: any) => x.provider),
+    ...(integrations.data?.connected ?? [])
+      .filter((x: any) => x.status === "active" && !GOOGLE_PRODUCT_SET.has(x.provider))
+      .map((x: any) => x.provider),
     ...workerGoogleConnections,
   ]);
   const connectGoogle = async (product: "gmail" | "drive" | "calendar") => {
@@ -125,10 +132,25 @@ export default function Connections() {
   const card = (provider: string, label: string, description: string, onConnect: () => void) => {
     const isConnected = connected.has(provider);
     const isGoogle = provider.startsWith("google:");
+    const isVerified = isConnected && (!isGoogle || (remoteAccessUnlocked && !googleStatusLoading));
+    const statusText = isGoogle
+      ? !remoteAccessUnlocked
+        ? "Acesso remoto bloqueado"
+        : googleStatusLoading
+          ? "Verificando conexão…"
+          : isConnected
+            ? "Conectado ao Worker"
+            : "Não autorizado no Worker"
+      : isConnected
+        ? "Conectado"
+        : "Não conectado";
     return <div className="memory-settings" key={provider}>
       <div style={{display:"flex",justifyContent:"space-between",gap:16,alignItems:"flex-start"}}>
         <div><strong>{label}</strong><p>{description}</p></div>
-        {isConnected ? <CheckCircle2 size={20} aria-label="Conectado" /> : <CircleOff size={20} aria-label="Não conectado" />}
+        <span role="status" aria-live="polite" style={{display:"inline-flex",alignItems:"center",gap:6,whiteSpace:"nowrap",fontSize:11,fontWeight:700,color:isVerified?"#168b77":"#8b6470"}}>
+          {isVerified ? <CheckCircle2 size={18} aria-hidden="true" /> : <CircleOff size={18} aria-hidden="true" />}
+          {statusText}
+        </span>
       </div>
       <Button type="button" variant="outline" onClick={onConnect} disabled={connectorOAuth.isPending || (isGoogle && (!remoteAccessUnlocked || googleOAuthPending))}>
         {isGoogle && !remoteAccessUnlocked ? "Desbloqueie para conectar" : isConnected ? "Reconectar" : "Conectar"}<ExternalLink size={15} />
@@ -140,7 +162,7 @@ export default function Connections() {
     <Link href="/" className="back-link"><ArrowLeft size={16} /> Voltar ao início</Link>
     <RemoteAccessGate />
     <div className="profile-heading"><div className="profile-icon"><LockKeyhole size={22} /></div><div><div className="eyebrow">IRIS 5.5.1 · PWA LOCAL</div><h1>Conexões e permissões</h1><p>Conecte contas somente depois de revisar as regras de acesso.</p></div></div>
-    <div className="notification-settings"><strong><ShieldCheck size={17}/> Regra de segurança ativa</strong><p>A IRIS pode analisar e sugerir somente quando você pedir. Alterar, excluir, enviar, compartilhar ou organizar exige aprovação explícita.</p><div className="memory-row"><span>Acesso ao Worker</span><b role="status">{remoteAccessUnlocked ? "Unlocked · desbloqueado" : "Locked · bloqueado"}</b></div><div className="memory-row"><span>Analisar</span><b>Permitido após conexão</b></div><div className="memory-row"><span>Modificar / enviar / excluir / compartilhar / organizar</span><b>Bloqueado sem aprovação</b></div></div>
+    <div className="notification-settings"><strong><ShieldCheck size={17}/> Regra de segurança ativa</strong><p>A IRIS só consulta serviços conectados quando você pede. Alterações de Agenda exigem confirmação específica e uma autorização de uso único; o Gmail permanece somente para leitura e não envia mensagens.</p><div className="memory-row"><span>Acesso ao Worker</span><b role="status">{remoteAccessUnlocked ? "Unlocked · desbloqueado" : "Locked · bloqueado"}</b></div><div className="memory-row"><span>Consultar serviços</span><b>Sob pedido</b></div><div className="memory-row"><span>Alterar Agenda / enviar e-mail</span><b>Confirmação necessária · envio Gmail bloqueado</b></div></div>
     {!isAuthenticated && <div className="notification-settings"><strong>Conexões Google</strong><p>Na publicação móvel, Gmail, Drive e Calendar usam o acesso remoto da IRIS; não é necessário entrar em uma conta Manus para autorizar o Google.</p></div>}
     <h2>Google</h2>
     {GOOGLE.map(x => card(`google:${x.product}`, x.label, x.description, () => void connectGoogle(x.product)))}

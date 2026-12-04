@@ -10,6 +10,7 @@ const MAX_UPLOAD_BYTES = 25 * 1024 * 1024;
 const SESSION_TTL_SECONDS = 6 * 60 * 60;
 const DEVICE_SESSION_TTL_SECONDS = 90 * 24 * 60 * 60;
 const OAUTH_STATE_TTL_SECONDS = 10 * 60;
+const CALENDAR_APPROVAL_TTL_SECONDS = 5 * 60;
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
 const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
@@ -28,7 +29,7 @@ function currentIrisSystemPrompt(body) {
 }
 
 function origins(v) { return v ? v.split(",").map(x => x.trim()).filter(Boolean) : []; }
-function cors(o, c) { const list = origins(c); const ok = o && (list.includes(o) || o === "https://gentle-bread-2f69.pages.dev"); return { ...(ok ? { "Access-Control-Allow-Origin": o } : {}), "Access-Control-Allow-Headers": "content-type, authorization, x-iris-confirm, x-iris-filename, x-iris-file-id", "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS", Vary: "Origin" }; }
+function cors(o, c) { const list = origins(c); const ok = o && (list.includes(o) || o === "https://gentle-bread-2f69.pages.dev"); return { ...(ok ? { "Access-Control-Allow-Origin": o } : {}), "Access-Control-Allow-Headers": "content-type, authorization, x-iris-confirm, x-iris-approval, x-iris-filename, x-iris-file-id", "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS", Vary: "Origin" }; }
 function originIsAllowed(origin, allowed) { return !origin || origins(allowed).includes(origin) || origin === "https://gentle-bread-2f69.pages.dev"; }
 function json(body, status, o, c, extra = {}) { return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store", ...cors(o, c), ...extra } }); }
 function b64(bytes) { const value = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes); let binary = ""; for (let i = 0; i < value.length; i++) binary += String.fromCharCode(value[i]); return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", ""); }
@@ -354,6 +355,68 @@ async function googleWrite(req, env, product, path, method, body) {
   if (req.headers.get("X-Iris-Confirm") !== "true") return json({ error: "CONFIRMATION_REQUIRED", product, method, path }, 409, req.headers.get("Origin"), env.ALLOWED_ORIGIN);
   return googleApi(req, env, product, path, { method, headers: { "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) });
 }
+function validCalendarEventId(value) {
+  return typeof value === "string" && value.length > 0 && value.length <= 1024 && !/[\u0000-\u001f\u007f]/.test(value);
+}
+async function calendarApprovalFingerprint(method, calendarId, eventId, payload) {
+  return sha256Base64Url(JSON.stringify({ method, calendarId, eventId, payload: payload ?? null }));
+}
+async function issueCalendarApproval(req, env, subject) {
+  const origin = req.headers.get("Origin"), allowed = env.ALLOWED_ORIGIN;
+  if (req.method !== "POST") return json({ error: "Use POST." }, 405, origin, allowed);
+  if (!env.IRIS_DB || typeof env.IRIS_DB.prepare !== "function") return json({ error: "Armazenamento de aprovação indisponível; nenhuma alteração foi enviada." }, 503, origin, allowed);
+  const parsed = await readJson(req);
+  if (!parsed.ok) return readJsonError(parsed, origin, allowed);
+  const body = parsed.value;
+  const method = body.method;
+  const calendarId = body.calendarId;
+  const eventId = typeof body.eventId === "string" ? body.eventId : "";
+  const payload = body.payload === undefined ? null : body.payload;
+  if (Object.keys(body).some(key => !["method", "calendarId", "eventId", "payload"].includes(key)) || !["POST", "PATCH", "DELETE"].includes(method) || !validCalendarId(calendarId)) {
+    return json({ error: "Ação de aprovação inválida." }, 400, origin, allowed);
+  }
+  if ((method === "POST" && eventId !== "") || (method !== "POST" && !validCalendarEventId(eventId)) ||
+      ((method === "POST" || method === "PATCH") && (!payload || typeof payload !== "object" || Array.isArray(payload))) ||
+      (method === "DELETE" && payload !== null)) {
+    return json({ error: "Agenda, evento ou conteúdo da aprovação inválido." }, 400, origin, allowed);
+  }
+  const bearer = /^Bearer ([^\s]+)$/.exec(req.headers.get("Authorization") || "")?.[1];
+  if (!bearer) return json({ error: "Autenticação necessária." }, 401, origin, allowed);
+  const now = Math.floor(Date.now() / 1000);
+  const approvalToken = b64(crypto.getRandomValues(new Uint8Array(32)));
+  const approvalHash = await sha256Base64Url(approvalToken);
+  const sessionHash = await sha256Base64Url(bearer);
+  const payloadHash = await calendarApprovalFingerprint(method, calendarId, eventId, payload);
+  try {
+    const result = await env.IRIS_DB.prepare("INSERT INTO iris_calendar_action_approvals(approval_hash,user_id,session_hash,method,calendar_id,event_id,payload_hash,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?)")
+      .bind(approvalHash, subject, sessionHash, method, calendarId, eventId, payloadHash, now, now + CALENDAR_APPROVAL_TTL_SECONDS).run();
+    if (result?.success === false || (result?.meta && d1Changes(result) !== 1)) throw new Error("D1 insert failed");
+  } catch {
+    return json({ error: "Não foi possível registrar a aprovação; nenhuma alteração foi enviada." }, 503, origin, allowed);
+  }
+  return json({ approvalToken, expiresInSeconds: CALENDAR_APPROVAL_TTL_SECONDS }, 201, origin, allowed);
+}
+async function consumeCalendarApproval(req, env, subject, method, calendarId, eventId, payload) {
+  const origin = req.headers.get("Origin"), allowed = env.ALLOWED_ORIGIN;
+  const approvalToken = req.headers.get("X-Iris-Approval") || "";
+  if (!/^[A-Za-z0-9_-]{40,60}$/.test(approvalToken)) return json({ error: "APPROVAL_REQUIRED", details: "Confirme esta ação na Íris antes de alterar a agenda." }, 409, origin, allowed);
+  if (!env.IRIS_DB || typeof env.IRIS_DB.prepare !== "function") return json({ error: "Armazenamento de aprovação indisponível; nenhuma alteração foi enviada." }, 503, origin, allowed);
+  const bearer = /^Bearer ([^\s]+)$/.exec(req.headers.get("Authorization") || "")?.[1];
+  if (!bearer) return json({ error: "Autenticação necessária." }, 401, origin, allowed);
+  const now = Math.floor(Date.now() / 1000);
+  const approvalHash = await sha256Base64Url(approvalToken);
+  const sessionHash = await sha256Base64Url(bearer);
+  const payloadHash = await calendarApprovalFingerprint(method, calendarId, eventId, payload);
+  try {
+    const result = await env.IRIS_DB.prepare("UPDATE iris_calendar_action_approvals SET consumed_at=? WHERE approval_hash=? AND user_id=? AND session_hash=? AND method=? AND calendar_id=? AND event_id=? AND payload_hash=? AND consumed_at IS NULL AND expires_at > ?")
+      .bind(now, approvalHash, subject, sessionHash, method, calendarId, eventId, payloadHash, now).run();
+    if (result?.success === false) throw new Error("D1 update failed");
+    if (d1Changes(result) !== 1) return json({ error: "APPROVAL_INVALID_OR_USED", details: "A aprovação expirou, já foi usada ou não corresponde a esta ação. Confirme novamente." }, 409, origin, allowed);
+  } catch {
+    return json({ error: "Armazenamento de aprovação indisponível; nenhuma alteração foi enviada." }, 503, origin, allowed);
+  }
+  return null;
+}
 function calendarPoint(value) {
   if (typeof value === "string") {
     if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return calendarDateIsValid(value) ? { date: value } : null;
@@ -642,7 +705,8 @@ async function handle(req, env) {
   if (req.headers.has("X-Iris-User")) return json({ error: "X-Iris-User não é aceito." }, 401, origin, allowed);
   if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors(origin, allowed) });
   const url = new URL(req.url), path = url.pathname;
-  const strictOriginRoute = path === "/auth/login" || path === "/auth/refresh" || path === "/auth/device/revoke" || path === "/auth/devices" || path.startsWith("/auth/devices/");
+  const calendarWriteRoute = path === "/google/calendar/approvals" || (path === "/google/calendar/events" && req.method === "POST") || (/^\/google\/calendar\/events\/[^/]+$/.test(path) && (req.method === "PATCH" || req.method === "DELETE"));
+  const strictOriginRoute = path === "/auth/login" || path === "/auth/refresh" || path === "/auth/device/revoke" || path === "/auth/devices" || path.startsWith("/auth/devices/") || calendarWriteRoute;
   if (strictOriginRoute && !originIsAllowed(origin, allowed)) return json({ error: "Origem não autorizada." }, 403, origin, allowed);
   if (path === "/" && req.method === "GET") return json({ ok: true, service: "iris-gemini-proxy", model: env.GEMINI_MODEL || DEFAULT_MODEL }, 200, origin, allowed);
   if (path === "/auth/login") {
@@ -707,6 +771,7 @@ async function handle(req, env) {
     const parsed = await readJson(req); if (!parsed.ok) return readJsonError(parsed, origin, allowed); const body = parsed.value;
     return googleWrite(req, env, "drive", `drive/v3/files/${encodeURIComponent(driveCopy[1])}/copy`, "POST", { name: String(body.name || "Cópia").slice(0, 180), parents: Array.isArray(body.parents) ? body.parents : undefined });
   }
+  if (path === "/google/calendar/approvals") return issueCalendarApproval(req, env, subject);
   if (path === "/google/calendar/calendars") {
     if (req.method !== "GET") return json({ error: "Use GET." }, 405, origin, allowed);
     const maxResults = boundedCalendarPageSize(url.searchParams.get("maxResults"), 250, 250);
@@ -777,14 +842,15 @@ async function handle(req, env) {
     const calendarId = url.searchParams.get("calendarId") || "primary";
     const apiPath = `calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`;
     if (!validCalendarId(calendarId)) return json({ error: "Agenda inválida." }, 400, origin, allowed);
-    if (req.headers.get("X-Iris-Confirm") !== "true") return googleWrite(req, env, "calendar", apiPath, "POST", undefined);
     const parsed = await readJson(req); if (!parsed.ok) return readJsonError(parsed, origin, allowed); const body = parsed.value;
     const interval = calendarInterval(body.start, body.end);
     if (!interval || (body.allDay && (!interval.start.date || !interval.end.date))) return json({ error: "Datas do compromisso inválidas; o término precisa ser posterior ao início." }, 400, origin, allowed);
     if (body.recurrence !== undefined && (!Array.isArray(body.recurrence) || body.recurrence.length > 10 || body.recurrence.some((item) => typeof item !== "string" || item.length > 256))) return json({ error: "Recorrência inválida." }, 400, origin, allowed);
+    const approvalDenied = await consumeCalendarApproval(req, env, subject, "POST", calendarId, "", body);
+    if (approvalDenied) return approvalDenied;
     const denied = await calendarWritePermission(req, env, calendarId);
     if (denied) return denied;
-    return googleWrite(req, env, "calendar", apiPath, "POST", { summary: String(body.summary || body.title || "Compromisso").slice(0, 180), description: String(body.description || "").slice(0, 4000), location: String(body.location || "").slice(0, 300), ...interval, recurrence: body.recurrence });
+    return googleApi(req, env, "calendar", apiPath, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ summary: String(body.summary || body.title || "Compromisso").slice(0, 180), description: String(body.description || "").slice(0, 4000), location: String(body.location || "").slice(0, 300), ...interval, recurrence: body.recurrence }) });
   }
   const calendarEvent = path.match(/^\/google\/calendar\/events\/([^/]+)$/);
   if (calendarEvent) {
@@ -793,20 +859,23 @@ async function handle(req, env) {
     if (!validCalendarId(calendarId)) return json({ error: "Agenda inválida." }, 400, origin, allowed);
     let eventId;
     try { eventId = decodeURIComponent(calendarEvent[1]); } catch { return json({ error: "Identificador do evento inválido." }, 400, origin, allowed); }
+    if (!validCalendarEventId(eventId)) return json({ error: "Identificador do evento inválido." }, 400, origin, allowed);
     const apiPath = `calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`;
     if (req.method === "DELETE") {
-      if (req.headers.get("X-Iris-Confirm") !== "true") return googleWrite(req, env, "calendar", apiPath, "DELETE", undefined);
+      const approvalDenied = await consumeCalendarApproval(req, env, subject, "DELETE", calendarId, eventId, null);
+      if (approvalDenied) return approvalDenied;
       const denied = await calendarWritePermission(req, env, calendarId);
       if (denied) return denied;
-      return googleWrite(req, env, "calendar", apiPath, "DELETE", undefined);
+      return googleApi(req, env, "calendar", apiPath, { method: "DELETE" });
     }
-    if (req.headers.get("X-Iris-Confirm") !== "true") return json({ error: "CONFIRMATION_REQUIRED", product: "calendar", method: "PATCH", path: apiPath }, 409, origin, allowed);
     const parsed = await readJson(req); if (!parsed.ok) return readJsonError(parsed, origin, allowed);
     const patch = calendarPatch(parsed.value);
     if (!patch) return json({ error: "Campos do compromisso inválidos ou não permitidos." }, 400, origin, allowed);
+    const approvalDenied = await consumeCalendarApproval(req, env, subject, "PATCH", calendarId, eventId, parsed.value);
+    if (approvalDenied) return approvalDenied;
     const denied = await calendarWritePermission(req, env, calendarId);
     if (denied) return denied;
-    return googleWrite(req, env, "calendar", apiPath, "PATCH", patch);
+    return googleApi(req, env, "calendar", apiPath, { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(patch) });
   }
   if (path === "/db/health") { if (req.method !== "GET") return json({ error: "Use GET." }, 405, origin, allowed); return json({ ok: !!env.IRIS_DB, database: env.IRIS_DB ? "d1" : "missing" }, env.IRIS_DB ? 200 : 503, origin, allowed); }
   if (path === "/storage/quota") { if (req.method !== "GET") return json({ error: "Use GET." }, 405, origin, allowed); return storageQuota(req, env, subject); }

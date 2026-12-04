@@ -4,6 +4,7 @@ import { useAuth } from "@/_core/hooks/useAuth";
 import { startLogin } from "@/const";
 import { trpc } from "@/lib/trpc";
 import { answerIrisTemporalQuestion, createIrisClockContext } from "@shared/irisTemporal";
+import { isExplicitGmailReadRequest } from "@shared/irisServiceIntent";
 import {
   completeRadarItem,
   editRadarItem,
@@ -28,6 +29,7 @@ import {
   gmailStatus,
   isIrisAccessUnlocked,
   isIrisRemoteModeEnabled,
+  googleCalendarApprove,
   googleCalendarCreate,
   googleCalendarDelete,
   googleCalendarCalendars,
@@ -529,13 +531,15 @@ export default function CommandCenter54() {
     }
 
     if (!window.confirm(
-      `Confirmar criação deste evento no Google Calendar?\n\nAgenda: ${createCalendar.summary}\nTítulo: ${summary}\nInício: ${startValue.replace("T", " ")}\nFim: ${endValue.replace("T", " ")}\n\nO evento só será enviado após esta confirmação.`,
+      `Autorizar a criação deste evento no Google Calendar?\n\nAgenda: ${createCalendar.summary}\nTítulo: ${summary}\nInício: ${startValue.replace("T", " ")}\nFim: ${endValue.replace("T", " ")}\n\nA autorização vale somente para estes dados, poderá ser usada uma vez e expira em 5 minutos.`,
     )) return;
 
     setCalendarCreateBusy(true);
     setCalendarError("");
     try {
-      await googleCalendarCreate({ summary, start, end }, true, createCalendar.id);
+      const payload = { summary, start, end };
+      const approval = await googleCalendarApprove({ method: "POST", calendarId: createCalendar.id, payload });
+      await googleCalendarCreate(payload, approval.approvalToken, createCalendar.id);
       setCalendarCreateDraft({ summary: "", start: "", end: "" });
       setCalendarMessage(`Evento criado na agenda “${createCalendar.summary}”.`);
       await refreshCalendar();
@@ -638,13 +642,14 @@ export default function CommandCenter54() {
       ? `${calendarDraft.start} até ${calendarDraft.end} (dia inteiro)`
       : `${calendarDraft.start.replace("T", " ")} até ${calendarDraft.end.replace("T", " ")}`;
     if (!window.confirm(
-      `Confirmar atualização deste evento no Google Calendar?\n\nAgenda: ${event.calendarName}\nTítulo: ${summary}\nData: ${displayedDate}\n\nO Calendar receberá PATCH somente após esta confirmação.`,
+      `Autorizar esta atualização no Google Calendar?\n\nAgenda: ${event.calendarName}\nTítulo: ${summary}\nData: ${displayedDate}\n\nA autorização vale somente para estes dados, poderá ser usada uma vez e expira em 5 minutos.`,
     )) return;
 
     setCalendarActionBusyId(event.identity);
     setCalendarError("");
     try {
-      await googleCalendarUpdate(event.id, payload, true, event.calendarId);
+      const approval = await googleCalendarApprove({ method: "PATCH", calendarId: event.calendarId, eventId: event.id, payload });
+      await googleCalendarUpdate(event.id, payload, approval.approvalToken, event.calendarId);
       setEditingCalendarEventId(null);
       setCalendarDraft(null);
       setCalendarMessage("Evento atualizado no Google Calendar.");
@@ -671,13 +676,14 @@ export default function CommandCenter54() {
     const start = calendarDateForDisplay(event.start as GoogleCalendarDate | undefined);
     const end = calendarDateForDisplay(event.end as GoogleCalendarDate | undefined);
     if (!window.confirm(
-      `Confirmar exclusão deste evento do Google Calendar?\n\nAgenda: ${event.calendarName}\nTítulo: ${title}\nData: ${start}${end !== "Data não informada" ? ` até ${end}` : ""}\n\nA exclusão só será solicitada após esta confirmação.`,
+      `Autorizar a exclusão deste evento do Google Calendar?\n\nAgenda: ${event.calendarName}\nTítulo: ${title}\nData: ${start}${end !== "Data não informada" ? ` até ${end}` : ""}\n\nA autorização vale somente para este evento, poderá ser usada uma vez e expira em 5 minutos.`,
     )) return;
 
     setCalendarActionBusyId(event.identity);
     setCalendarError("");
     try {
-      await googleCalendarDelete(event.id, true, event.calendarId);
+      const approval = await googleCalendarApprove({ method: "DELETE", calendarId: event.calendarId, eventId: event.id, payload: null });
+      await googleCalendarDelete(event.id, approval.approvalToken, event.calendarId);
       setCalendarEvents((current) => current.filter((candidate) => candidate.identity !== event.identity));
       setEditingCalendarEventId(null);
       setCalendarDraft(null);
@@ -1187,7 +1193,7 @@ export default function CommandCenter54() {
         return;
       }
 
-      const isGmailCommand = /(e-?mail|gmail|mensage(m|ns)|remetente|título|titulo)/i.test(text);
+      const isGmailCommand = isExplicitGmailReadRequest(text);
       if (isGmailCommand) {
         if (!isIrisRemoteModeEnabled()) {
           const reply = "O modo Demonstração está ativo. Nenhuma consulta Gmail foi enviada; ative o acesso remoto e desbloqueie os serviços para continuar.";
