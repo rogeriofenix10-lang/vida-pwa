@@ -18,7 +18,7 @@
  */
 
 import { and, eq } from "drizzle-orm";
-import { agentAuditLogs, agentExecutions, agentExecutionSteps, agentProposals, aiMemories } from "../drizzle/schema";
+import { agentAuditLogs, agentExecutions, agentExecutionSteps, agentProposals } from "../drizzle/schema";
 import { getAgentTool } from "./agent-tools";
 import { getDb } from "./db";
 import { evaluateExecutionPolicy } from "./execution-policy";
@@ -537,13 +537,6 @@ export async function executeApprovedProposal(userId: number, proposalId: number
         .update(agentExecutions)
         .set({ status: "succeeded", output: summary, finishedAt: new Date() })
         .where(and(eq(agentExecutions.id, executionId), eq(agentExecutions.userId, userId)));
-      await tx.insert(aiMemories).values({
-        userId,
-        content: `Execução autorizada concluída: ${tools.map((t) => t.name).join(", ")}. Resultado: ${JSON.stringify(
-          outputs
-        ).slice(0, 1500)}`,
-        source: "agent-execution",
-      });
       await tx.insert(agentAuditLogs).values({
         userId,
         proposalId,

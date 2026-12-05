@@ -22,12 +22,14 @@ import { IRIS_STATIC_MODE } from "@/lib/irisRuntime";
 import {
   askIrisWorker,
   askIrisAdvanced,
+  areApprovedMemoriesEnabled,
   gmailBody,
   gmailHeader,
   gmailMessage,
   gmailMessages,
   gmailStatus,
   isIrisAccessUnlocked,
+  isIrisMemoryStorageEnabled,
   isIrisRemoteModeEnabled,
   googleCalendarApprove,
   googleCalendarCreate,
@@ -39,6 +41,7 @@ import {
   loadIrisData,
   saveIrisData,
   restoreIrisAccess,
+  saveIrisMemory,
   startGoogleOAuth,
   type GmailSummary,
   type GoogleCalendarEvent,
@@ -174,6 +177,10 @@ type CalendarEditDraft = {
 type CalendarCreateDraft = { summary: string; start: string; end: string };
 function normalizeGmailText(value: string): string {
   return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+}
+
+function isExplicitCorrection(value: string) {
+  return /\b(?:na verdade|corrigindo|correcao|o correto (?:e|seria)|o certo (?:e|seria)|isso esta errado|esta incorreto|nao e isso|nao foi isso|eu quis dizer|eu me enganei)\b/.test(normalizeGmailText(value));
 }
 
 function selectGmailMessage(messages: GmailSummary[], command: string) {
@@ -326,6 +333,11 @@ export default function CommandCenter54() {
       },
     ];
   });
+  const [pendingMemoryCorrection, setPendingMemoryCorrection] = useState(false);
+  const [memoryRuleDraft, setMemoryRuleDraft] = useState("");
+  const [memoryRuleStatus, setMemoryRuleStatus] = useState("");
+  const [memoryRuleSaving, setMemoryRuleSaving] = useState(false);
+  const [memoryStorageAllowed, setMemoryStorageAllowed] = useState(isIrisMemoryStorageEnabled);
   const [isListening, setIsListening] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [isExecuting, setIsExecuting] = useState(false);
@@ -372,6 +384,12 @@ export default function CommandCenter54() {
     if (requestedView === "agenda") setActiveView("agenda");
     else if (requestedView === "tarefas") setActiveView("radar");
   }, [search]);
+
+  useEffect(() => {
+    const updateConsent = () => setMemoryStorageAllowed(isIrisMemoryStorageEnabled());
+    window.addEventListener("iris-memory-storage-consent-changed", updateConsent);
+    return () => window.removeEventListener("iris-memory-storage-consent-changed", updateConsent);
+  }, []);
 
   const openHomeMenuItem = (item: HomeMenuItem) => {
     setMenuOpen(false);
@@ -1264,6 +1282,7 @@ export default function CommandCenter54() {
       const result = await askIrisWorker(text);
       const reply = result.text || "Não recebi uma resposta do Worker.";
       setChat((current) => [...current, { role: "assistant", text: reply }]);
+      if (isExplicitCorrection(text)) setPendingMemoryCorrection(true);
       if (voiceEnabled) voice.speak(reply);
       setIrisState("completed");
     } catch (error) {
@@ -1276,6 +1295,33 @@ export default function CommandCenter54() {
     } finally {
       setIsProcessing(false);
       window.setTimeout(() => setIrisState("idle"), 1500);
+    }
+  };
+
+  const saveCorrectionAsMemory = async () => {
+    const content = memoryRuleDraft.trim();
+    if (!content) { setMemoryRuleStatus("Escreva uma regra geral antes de salvar."); return; }
+    if (!isIrisMemoryStorageEnabled()) {
+      setMemoryStorageAllowed(false);
+      setMemoryRuleStatus("Ative o consentimento de armazenamento em Configurações. Nenhum texto foi salvo.");
+      return;
+    }
+    if (!isIrisRemoteModeEnabled() || !isIrisAccessUnlocked()) {
+      setMemoryRuleStatus("Desbloqueie os serviços remotos. Nenhum texto foi salvo.");
+      return;
+    }
+    setMemoryRuleSaving(true);
+    setMemoryRuleStatus("");
+    try {
+      await saveIrisMemory({ content, category: "workflow", importance: 3, expectedRevision: 0 });
+      setPendingMemoryCorrection(false);
+      setMemoryRuleDraft("");
+      setMemoryRuleStatus("Regra salva na Memória da Íris após sua confirmação.");
+      setChat((current) => [...current, { role: "assistant", text: "Guardei a regra que você escreveu na Memória da Íris." }]);
+    } catch (error) {
+      setMemoryRuleStatus(error instanceof Error ? `Não foi possível salvar: ${error.message}` : "Não foi possível salvar a regra.");
+    } finally {
+      setMemoryRuleSaving(false);
     }
   };
 
@@ -1359,6 +1405,9 @@ export default function CommandCenter54() {
   const sendMessage = async (preset?: string) => {
     const text = (preset ?? commandText).trim();
     if (!text && attachments.length === 0) return;
+    setPendingMemoryCorrection(false);
+    setMemoryRuleDraft("");
+    setMemoryRuleStatus("");
     const selectedAttachments = attachments;
     setCommandText("");
     setAttachments([]);
@@ -1550,6 +1599,7 @@ export default function CommandCenter54() {
         model: aiProvider,
         attachments: requestAttachments,
         timeZone: createIrisClockContext().timeZone,
+        includeApprovedMemories: areApprovedMemoriesEnabled(),
       });
 
       if (result.conversationId) setConversationId(result.conversationId);
@@ -1557,6 +1607,7 @@ export default function CommandCenter54() {
         ...current,
         { role: "assistant", text: result.reply },
       ]);
+      if (selectedAttachments.length === 0 && isExplicitCorrection(text)) setPendingMemoryCorrection(true);
       if (voiceEnabled) voice.speak(result.reply);
 
       // 6. Se envolver sugestão com alteração/execução: exigir autorização explícita
@@ -1989,6 +2040,35 @@ export default function CommandCenter54() {
                       )}
                     </div>
                   ))}
+                  {pendingMemoryCorrection && (
+                    <div className="iris54-chat-bubble assistant" role="group" aria-label="Salvar uma regra na Memória da Íris">
+                      <div className="iris54-chat-avatar"><Sparkles size={14} /></div>
+                      <div className="iris54-chat-text" style={{ display: "grid", gap: 8 }}>
+                        <strong>Quer guardar uma regra para o futuro?</strong>
+                        <span>Não vou copiar sua correção nem a conversa. Escreva abaixo apenas a regra geral que deseja salvar; nada será guardado sem seu clique explícito.</span>
+                        <textarea
+                          value={memoryRuleDraft}
+                          onChange={(event) => setMemoryRuleDraft(event.target.value)}
+                          maxLength={500}
+                          rows={3}
+                          placeholder="Escreva a regra que deseja guardar (opcional)"
+                          aria-label="Regra para salvar na Memória da Íris"
+                          disabled={memoryRuleSaving}
+                          style={{ width: "100%", resize: "vertical", padding: 10, borderRadius: 8, border: "1px solid var(--iris-border)", background: "#060b16", color: "#fff" }}
+                        />
+                        {!memoryStorageAllowed && <small>Ative primeiro o consentimento de armazenamento em Configurações.</small>}
+                        {memoryRuleStatus && <small role="status">{memoryRuleStatus}</small>}
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 8 }}>
+                          <Button type="button" onClick={() => void saveCorrectionAsMemory()} disabled={!memoryStorageAllowed || !remoteAccessReady || memoryRuleSaving || !memoryRuleDraft.trim()}>
+                            {memoryRuleSaving ? "Salvando…" : "Salvar regra"}
+                          </Button>
+                          <Button type="button" variant="outline" disabled={memoryRuleSaving} onClick={() => { setPendingMemoryCorrection(false); setMemoryRuleDraft(""); setMemoryRuleStatus(""); }}>
+                            Agora não
+                          </Button>
+                        </div>
+                      </div>
+                    </div>
+                  )}
                   {(suggest.isPending ||
                     isProcessing ||
                     irisState === "analyzing" ||

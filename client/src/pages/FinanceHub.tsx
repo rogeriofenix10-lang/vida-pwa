@@ -72,6 +72,10 @@ const displayDate = (value?: string) => {
 function parseBrlAmount(value: string) {
   return parseBrazilianAmount(value);
 }
+function financeLineSignature(line: FinanceLine) {
+  const source = redactFinancialIdentifiers(line.source).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLocaleLowerCase("pt-BR").replace(/\s+/g, " ").trim();
+  return `${source}|${line.date ?? ""}|${Math.round(Number(line.amount || 0) * 100)}`;
+}
 function previousMonth(month: string, direction: -1 | 1) {
   const [year, index] = month.split("-").map(Number);
   const date = new Date(Date.UTC(year, index - 1 + direction, 1));
@@ -96,6 +100,7 @@ export default function FinanceHub() {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const [importHolder, setImportHolder] = useState<FinanceHolder | undefined>();
   const [documents, setDocuments] = useState<StoredFinanceDocument[]>([]);
+  const [pendingLineDrafts, setPendingLineDrafts] = useState<Record<string, FinanceLine[]>>({});
   const [period, setPeriod] = useState(() => localToday().slice(0, 7));
   const [chartYear, setChartYear] = useState(() => Number(localToday().slice(0, 4)));
   const [holderFilter, setHolderFilter] = useState<FinanceHolderFilter>("combined");
@@ -360,6 +365,7 @@ export default function FinanceHub() {
 
   const confirmPendingReview = async (documentId: string) => {
     if (busy) return;
+    if (pendingLineDrafts[documentId]) { setMessage("Salve primeiro as correções da prévia. Elas ainda não foram lançadas em Finanças."); return; }
     const staged = documents.find((doc) => doc.id === documentId)?.pendingReview;
     if (!staged?.money.length) { setMessage("Não há linhas pendentes para lançar."); return; }
     const total = staged.money.reduce((sum, row) => sum + row.amount, 0);
@@ -409,9 +415,47 @@ export default function FinanceHub() {
       await writeLocalBatch({ irisDocuments: nextDocuments, irisFinances: nextEntries });
       setDocuments(nextDocuments);
       setItems(nextEntries);
+      setPendingLineDrafts((drafts) => { const next = { ...drafts }; delete next[documentId]; return next; });
       setMessage(`${review.money.length} lançamento(s) incluído(s) em Finanças após sua confirmação. Soma das linhas: ${money(finalDocument.total ?? 0)}. Confira a diferença exibida em relação ao total da fatura.`);
     } catch {
       setMessage("Não foi possível confirmar a prévia neste dispositivo. O histórico e o documento original foram preservados.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const updatePendingLineDraft = (documentId: string, index: number, patch: Partial<FinanceLine>) => {
+    const document = documents.find((item) => item.id === documentId);
+    const original = document?.pendingReview?.money;
+    if (!original) return;
+    const current = pendingLineDrafts[documentId] ?? original;
+    const next = current.map((line, lineIndex) => lineIndex === index
+      ? { ...line, ...patch, ...(typeof patch.source === "string" ? { source: redactFinancialIdentifiers(patch.source) } : {}) }
+      : line);
+    setPendingLineDrafts((drafts) => ({ ...drafts, [documentId]: next }));
+  };
+
+  const savePendingReviewEdits = async (documentId: string) => {
+    const lines = pendingLineDrafts[documentId];
+    if (!lines) return;
+    if (lines.some((line) => !line.source.trim() || !Number.isFinite(line.amount) || line.amount <= 0 || !expenseCategories.includes(line.category) || (line.date && !/^\d{4}-\d{2}-\d{2}$/.test(line.date)))) {
+      setMessage("Revise descrição, data, categoria e valores positivos válidos. Nenhum lançamento foi criado.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const latestDocuments = await readLocal<StoredFinanceDocument[]>("irisDocuments", []);
+      const current = latestDocuments.find((doc) => doc.id === documentId);
+      if (!current?.pendingReview) { setMessage("A prévia mudou ou deixou de existir; nenhum lançamento foi criado."); return; }
+      const total = lines.reduce((sum, line) => sum + line.amount, 0);
+      const nextDocument: StoredFinanceDocument = { ...current, pendingReview: { ...current.pendingReview, money: lines, total } };
+      const nextDocuments = [nextDocument, ...latestDocuments.filter((doc) => doc.id !== documentId)];
+      await writeLocal("irisDocuments", nextDocuments);
+      setDocuments(nextDocuments);
+      setPendingLineDrafts((drafts) => { const next = { ...drafts }; delete next[documentId]; return next; });
+      setMessage("Correções da prévia salvas somente neste aparelho. Ainda não foram lançadas; confira novamente e confirme quando estiver satisfeito.");
+    } catch {
+      setMessage("Não foi possível salvar as correções neste aparelho. A prévia original foi preservada e nada foi lançado.");
     } finally {
       setBusy(false);
     }
@@ -433,6 +477,7 @@ export default function FinanceHub() {
       const nextDocuments = [nextDocument, ...latestDocuments.filter((doc) => doc.id !== documentId)];
       await writeLocal("irisDocuments", nextDocuments);
       setDocuments(nextDocuments);
+      setPendingLineDrafts((drafts) => { const next = { ...drafts }; delete next[documentId]; return next; });
       setMessage("Prévia descartada. O documento original e o histórico financeiro confirmado foram preservados.");
     } catch {
       setMessage("Não foi possível descartar a prévia; o documento original e os lançamentos foram mantidos.");
@@ -670,7 +715,13 @@ export default function FinanceHub() {
     {holderDocuments.length > 0 && <details className="finance-card finance-document-history" open={holderDocuments.some((doc) => Boolean(doc.pendingReview))}>
       <summary><span><FileText size={19} /> Histórico completo de faturas e documentos</span><small>{holderDocuments.length} documento(s) · {holderFilter === "combined" ? "visão geral, titulares ocultos" : holderFilter === "all" ? "todos os titulares" : holderFilter === "unassigned" ? "titular não definido" : financeHolderLabel(holderFilter)}</small></summary>
       <p className="finance-privacy-note">{holderFilter === "combined" ? "Titulares ocultos nesta visão. Para revisar ou classificar uma fatura, selecione “Todos os titulares — nomes visíveis” ou a pessoa desejada no filtro." : "O histórico continua acessível mesmo ao consultar um mês vazio. Revise o titular identificado na fatura; a classificação ajusta apenas as despesas ligadas ao documento, preservando linhas editadas individualmente."}</p>
-      {holderDocuments.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((doc) => <div className="finance-statement" key={doc.id}>
+      {holderDocuments.slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt)).map((doc) => {
+        const reviewLines = doc.pendingReview ? pendingLineDrafts[doc.id] ?? doc.pendingReview.money : [];
+        const reviewTotal = reviewLines.reduce((sum, line) => sum + (Number.isFinite(line.amount) ? line.amount : 0), 0);
+        const previewSignatures = reviewLines.map(financeLineSignature);
+        const duplicatePreviewSignatures = new Set(previewSignatures.filter((signature, index) => previewSignatures.indexOf(signature) !== index));
+        const existingSignatures = new Set(financeDocuments.flatMap((item) => item.money ?? []).map(financeLineSignature));
+        return <div className="finance-statement" key={doc.id}>
         <strong>{redactFinancialIdentifiers(doc.name)}</strong>
         <small>{redactFinancialIdentifiers(doc.institution ?? "Instituição não identificada")} · {redactFinancialIdentifiers(doc.brand ?? "Bandeira não identificada")} · {doc.money?.length ?? 0} lançamento(s)</small>
         {holderFilter !== "combined" && <><label className="finance-document-holder"><span>Titular</span><select aria-label={`Titular de ${doc.name}`} value={doc.holder ?? ""} disabled={busy} onChange={(event) => void updateDocumentHolder(doc.id, event.target.value)}><option value="">Titular não definido</option><option value="rogerio">Rogério</option><option value="aline">Aline</option></select></label>
@@ -680,16 +731,28 @@ export default function FinanceHub() {
         {doc.warnings?.map((warning, index) => <small key={index} className="finance-warning">{redactFinancialIdentifiers(warning)}</small>)}
         {doc.processingError && <small className="finance-warning">{redactFinancialIdentifiers(doc.processingError)}</small>}
         {doc.pendingReview && <div className="finance-review-pending">
-          <strong>Conferência necessária · {doc.pendingReview.money.length} candidato(s) · soma {money(doc.pendingReview.total)}</strong>
-          <small>Esses valores ainda não estão nos totais de Finanças. Revise as linhas contra o PDF original; confirme somente se estiverem corretas. Confiança da leitura: {Math.round(doc.pendingReview.confidence * 100)}%.</small>
-          {typeof doc.pendingReview.statementTotal === "number" && <small>Referência da fatura: {money(doc.pendingReview.statementTotal)} · diferença em relação à prévia: {money(doc.pendingReview.statementTotal - doc.pendingReview.total)}. Pode haver saldo anterior, pagamento, crédito ou taxas.</small>}
+          <strong>Conferência necessária · {reviewLines.length} candidato(s) · soma {money(reviewTotal)}</strong>
+          <small>Esses valores ainda não estão nos totais de Finanças. Corrija os campos abaixo, salve os ajustes e confirme somente após conferir no PDF original. Confiança geral da leitura: {Math.round(doc.pendingReview.confidence * 100)}%.</small>
+          {doc.pendingReview.confidence < 0.75 && <small className="finance-warning">Confiança baixa: confira cada descrição, data, categoria e valor no documento original antes de lançar.</small>}
+          {typeof doc.pendingReview.statementTotal === "number" && <small>Referência da fatura: {money(doc.pendingReview.statementTotal)} · diferença matemática em relação à prévia: {money(doc.pendingReview.statementTotal - reviewTotal)}. Pode haver saldo anterior, pagamento, crédito ou taxas; diferença não prova erro.</small>}
           <div className="finance-review-lines" role="list" aria-label={`Linhas extraídas de ${doc.name}`}>
-            {doc.pendingReview.money.map((line, index) => <div className="finance-review-line" role="listitem" key={`${index}-${line.date ?? "sem-data"}`}><span><b>{redactFinancialIdentifiers(line.source)}</b><small>{line.date ?? "Data não identificada"} · {line.category}</small></span><strong>{money(line.amount)}</strong></div>)}
+            {reviewLines.map((line, index) => {
+              const signature = financeLineSignature(line);
+              const possibleDuplicate = duplicatePreviewSignatures.has(signature) || existingSignatures.has(signature);
+              return <div className="finance-review-line finance-review-line-editable" role="listitem" key={`${index}-${line.date ?? "sem-data"}`}>
+                <label className="finance-review-field"><span>Descrição/estabelecimento</span><input value={redactFinancialIdentifiers(line.source)} maxLength={180} onChange={(event) => updatePendingLineDraft(doc.id, index, { source: event.target.value })} aria-label={`Descrição da linha ${index + 1}`} /></label>
+                <label className="finance-review-field"><span>Data (AAAA-MM-DD)</span><input value={line.date ?? ""} maxLength={10} placeholder="AAAA-MM-DD" onChange={(event) => updatePendingLineDraft(doc.id, index, { date: event.target.value || undefined })} aria-label={`Data da linha ${index + 1}`} /></label>
+                <label className="finance-review-field"><span>Categoria</span><select value={line.category} onChange={(event) => updatePendingLineDraft(doc.id, index, { category: event.target.value as ExpenseCategory })} aria-label={`Categoria da linha ${index + 1}`}>{expenseCategories.map((item) => <option key={item} value={item}>{item}</option>)}</select></label>
+                <label className="finance-review-field"><span>Valor (R$)</span><input type="number" min="0.01" step="0.01" value={Number.isFinite(line.amount) ? String(line.amount) : ""} onChange={(event) => updatePendingLineDraft(doc.id, index, { amount: event.target.value === "" ? Number.NaN : Number(event.target.value) })} aria-label={`Valor da linha ${index + 1}`} /></label>
+                {possibleDuplicate && <small className="finance-warning finance-review-duplicate">Possível repetição de descrição, data e valor. Confira no original; a Íris não removeu esta linha.</small>}
+              </div>;
+            })}
           </div>
-          <div className="finance-import-actions"><Button type="button" disabled={busy} onClick={() => void confirmPendingReview(doc.id)}><Check size={15} /> Conferi: lançar {doc.pendingReview.money.length} linhas</Button><Button type="button" variant="outline" disabled={busy} onClick={() => void discardPendingReview(doc.id)}><X size={15} /> Descartar leitura</Button></div>
+          <div className="finance-import-actions">{pendingLineDrafts[doc.id] && <Button type="button" variant="outline" disabled={busy} onClick={() => void savePendingReviewEdits(doc.id)}><Check size={15} /> Salvar correções da prévia</Button>}<Button type="button" disabled={busy || Boolean(pendingLineDrafts[doc.id])} onClick={() => void confirmPendingReview(doc.id)}><Check size={15} /> Conferi: lançar {reviewLines.length} linhas</Button><Button type="button" variant="outline" disabled={busy} onClick={() => void discardPendingReview(doc.id)}><X size={15} /> Descartar leitura</Button></div>
         </div>}
         <div className="finance-import-actions"><Button type="button" variant="outline" onClick={() => reprocess(doc)} disabled={busy || !doc.blob}>Ler novamente</Button>{/pdf|image/.test(doc.mime) && <Button type="button" variant="outline" onClick={() => reprocess(doc, true)} disabled={busy || !doc.blob}>Ler imagem (OCR)</Button>}{!doc.blob && <small>O arquivo original não está mais neste navegador. Importe-o novamente para reler.</small>}</div>
-      </div>)}
+      </div>;
+      })}
     </details>}
 
     <details className="finance-card finance-danger-zone">

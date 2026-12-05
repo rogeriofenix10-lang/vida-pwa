@@ -6,6 +6,7 @@ export const BUSINESS_CLIENT_FIELDS = [
   "tradeName",
   "document",
   "economicGroup",
+  "segment",
   "address",
   "neighborhood",
   "number",
@@ -32,6 +33,7 @@ export const BUSINESS_CLIENT_FIELD_LABELS: Record<BusinessClientField, string> =
   tradeName: "Nome fantasia",
   document: "CNPJ / CPF",
   economicGroup: "Grupo econômico",
+  segment: "Segmento",
   address: "Endereço",
   neighborhood: "Bairro",
   number: "Número",
@@ -117,6 +119,12 @@ function clientValue(record: BusinessClientLike, field: BusinessClientField): st
       ? nested
       : "";
   if (value.trim()) return value.trim();
+  if (field === "segment") {
+    const legacy = Object.entries(record.extraFields ?? {}).find(([key]) =>
+      ["segmento", "industry", "ramo de atividade"].includes(normalizedText(key)),
+    )?.[1];
+    return typeof legacy === "string" ? legacy.trim() : "";
+  }
   if (field === "legalName" && typeof record.company === "string") return record.company.trim();
   if (field === "name" && typeof record.name === "string") return record.name.trim();
   return "";
@@ -301,7 +309,7 @@ export function toBusinessRemoteRow(record: BusinessRecord, storageKey = record.
 
 export function filterBusinessClients(
   records: readonly BusinessRecord[],
-  filters: { name?: string; group?: string; city?: string; state?: string },
+  filters: { name?: string; group?: string; city?: string; state?: string; segment?: string; source?: string },
 ) {
   const match = (value: unknown, query?: string) => !query?.trim() ||
     normalizedText(value).includes(normalizedText(query));
@@ -309,7 +317,9 @@ export function filterBusinessClients(
     match([record.name, record.legalName, record.tradeName, record.company].filter(Boolean).join(" "), filters.name) &&
     match(record.economicGroup, filters.group) &&
     match(record.city, filters.city) &&
-    match(record.state, filters.state));
+    match(record.state, filters.state) &&
+    match(clientValue(record, "segment"), filters.segment) &&
+    match([record.importFileName, record.sourceName, record.sourceType].filter(Boolean).join(" "), filters.source));
 }
 
 export function businessClientExportRows(records: readonly BusinessRecord[]) {
@@ -317,7 +327,9 @@ export function businessClientExportRows(records: readonly BusinessRecord[]) {
     const row: Record<string, string> = {};
     for (const field of BUSINESS_CLIENT_FIELDS) {
       const value = record[field];
-      row[field] = typeof value === "string" ? value : "";
+      row[field] = field === "segment"
+        ? clientValue(record, "segment")
+        : typeof value === "string" ? value : "";
     }
     row.name = row.name || record.name || "";
     row.legalName = row.legalName || record.company || "";
@@ -331,7 +343,8 @@ export function businessClientExportRows(records: readonly BusinessRecord[]) {
 export function businessClientExportCsv(records: readonly BusinessRecord[]) {
   const rows = businessClientExportRows(records);
   const extraColumns = [...new Set(rows.flatMap((row) => Object.keys(row).filter((key) =>
-    !BUSINESS_CLIENT_FIELDS.includes(key as BusinessClientField),
+    !BUSINESS_CLIENT_FIELDS.includes(key as BusinessClientField) &&
+    !["segmento", "industry", "ramo de atividade"].includes(normalizedText(key)),
   )))].sort((a, b) => a.localeCompare(b, "pt-BR"));
   const columns = [...BUSINESS_CLIENT_FIELDS, ...extraColumns];
   return `\uFEFF${[columns.map((field) => csvCell(BUSINESS_CLIENT_FIELD_LABELS[field as BusinessClientField] ?? field)).join(","),
@@ -341,7 +354,7 @@ export function businessClientExportCsv(records: readonly BusinessRecord[]) {
 
 export function businessClientExportJson(
   records: readonly BusinessRecord[],
-  filters: { name?: string; group?: string; city?: string; state?: string } = {},
+  filters: { name?: string; group?: string; city?: string; state?: string; segment?: string; source?: string } = {},
 ) {
   return {
     format: "iris-business-clients",

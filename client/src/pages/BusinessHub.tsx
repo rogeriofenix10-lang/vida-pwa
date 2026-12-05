@@ -172,7 +172,7 @@ export default function BusinessHub() {
   const [files, setFiles] = useState<BusinessImportFile[]>([]);
   const [draft, setDraft] = useState<Draft>(newDraft);
   const [attachment, setAttachment] = useState<File | null>(null);
-  const [filters, setFilters] = useState({ name: "", group: "", city: "", state: "" });
+  const [filters, setFilters] = useState({ name: "", group: "", city: "", state: "", segment: "", source: "" });
   const [operationQuery, setOperationQuery] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -483,6 +483,26 @@ export default function BusinessHub() {
     }
   };
 
+  const consultClientOriginal = (client: BusinessRecord) => {
+    const hash = typeof client.importFileHash === "string" ? client.importFileHash : "";
+    const source = files.find((file) => file.hash === hash || file.relatedRecordIds?.includes(client.id));
+    if (source?.blob instanceof Blob) {
+      downloadBlob(source.name, source.blob, source.mime);
+      setMessage(`Download local do original ${source.name} iniciado para conferência.`);
+      return;
+    }
+    const link = typeof client.driveWebViewLink === "string" ? client.driveWebViewLink : "";
+    try {
+      const parsed = new URL(link);
+      if (parsed.protocol === "https:" && ["drive.google.com", "docs.google.com"].includes(parsed.hostname)) {
+        window.open(parsed.href, "_blank", "noopener,noreferrer");
+        setMessage("Arquivo original aberto no Google Drive. Nenhuma alteração foi feita nele.");
+        return;
+      }
+    } catch { /* No source link available. */ }
+    setMessage("O original deste cliente não está disponível neste aparelho. Nenhum dado foi alterado.");
+  };
+
   return <main className="profile-page business-page"><div className="profile-card business-card">
     <Link href="/" className="back-link"><ArrowLeft size={16} /> Voltar ao início</Link>
     <div className="profile-heading business-heading"><div className="profile-icon"><BriefcaseBusiness size={22} /></div><div><div className="eyebrow">IRIS COMERCIAL · LOCAL FIRST</div><h1>Clientes e gestão comercial</h1><p>Importe uma relação, revise cada campo e salve somente após confirmar. Arquivos e registros permanecem neste dispositivo por padrão.</p></div></div>
@@ -545,9 +565,11 @@ export default function BusinessHub() {
         <label><span>Grupo econômico</span><input value={filters.group} onChange={(event) => setFilter("group", event.target.value)} placeholder="Filtrar grupo" /></label>
         <label><span>Cidade</span><input value={filters.city} onChange={(event) => setFilter("city", event.target.value)} placeholder="Filtrar cidade" /></label>
         <label><span>Estado / UF</span><input value={filters.state} onChange={(event) => setFilter("state", event.target.value)} placeholder="Filtrar estado" /></label>
+        <label><span>Segmento</span><input value={filters.segment} onChange={(event) => setFilter("segment", event.target.value)} placeholder="Filtrar segmento" /></label>
+        <label><span>Arquivo de origem</span><input value={filters.source} onChange={(event) => setFilter("source", event.target.value)} placeholder="Filtrar documento original" /></label>
       </div>
       {clients.length === 0 ? <p className="business-empty">Nenhum cliente corresponde aos filtros. Registros existentes permanecem salvos ao mudar a busca.</p> : <div className="business-client-list">{clients.map((client) => <article className="business-client-card" key={client.id}>
-        <div className="business-client-summary"><div><strong>{businessClientDisplayName(client)}</strong><small>{client.legalName || client.company || "Razão social não informada"}{client.tradeName ? ` · ${client.tradeName}` : ""}</small><small>{[client.economicGroup, client.city, client.state].filter((value) => typeof value === "string" && value).join(" · ") || "Grupo, cidade e estado não informados"}</small><small>{[client.document, client.email, client.phone, client.whatsapp].filter((value) => typeof value === "string" && value).join(" · ") || "Documento e contato não informados"}</small></div><div className="business-row-actions"><Button type="button" size="sm" variant="outline" onClick={() => openClientEditor(client)}>Detalhes / editar</Button><Button type="button" size="icon-sm" variant="ghost" onClick={() => void remove(client.id)} aria-label={`Remover cliente ${businessClientDisplayName(client)}`}><Trash2 size={15} /></Button></div></div>
+        <div className="business-client-summary"><div><strong>{businessClientDisplayName(client)}</strong><small>{client.legalName || client.company || "Razão social não informada"}{client.tradeName ? ` · ${client.tradeName}` : ""}</small><small>{[client.economicGroup, client.city, client.state, client.segment].filter((value) => typeof value === "string" && value).join(" · ") || "Grupo, cidade, estado e segmento não informados"}</small><small>{[client.document, client.email, client.phone, client.whatsapp].filter((value) => typeof value === "string" && value).join(" · ") || "Documento e contato não informados"}</small>{typeof client.importFileName === "string" && <small>Arquivo original: {client.importFileName}</small>}</div><div className="business-row-actions">{(typeof client.importFileHash === "string" || typeof client.driveWebViewLink === "string") && <Button type="button" size="sm" variant="outline" onClick={() => consultClientOriginal(client)}><FileDown size={14} /> Consultar original</Button>}<Button type="button" size="sm" variant="outline" onClick={() => openClientEditor(client)}>Detalhes / editar</Button><Button type="button" size="icon-sm" variant="ghost" onClick={() => void remove(client.id)} aria-label={`Remover cliente ${businessClientDisplayName(client)}`}><Trash2 size={15} /></Button></div></div>
         {edit?.id === client.id && <div className="business-client-edit"><div className="business-editor-heading"><strong>Dados completos · alterações só neste dispositivo</strong><Button type="button" size="sm" variant="ghost" onClick={() => setEdit(null)}><X size={14} /> Cancelar</Button></div><BusinessClientEditor prefix={`client-${client.id}`} values={edit.values} extraFields={edit.extraFields} onValuesChange={(values) => setEdit((current) => current ? { ...current, values } : current)} onExtraFieldsChange={(extraFields) => setEdit((current) => current ? { ...current, extraFields } : current)} /><div className="business-edit-actions"><Button type="button" variant="outline" onClick={() => setEdit(null)}>Descartar</Button><Button type="button" onClick={() => void saveClientEdit()}>Salvar alterações locais</Button></div></div>}
       </article>)}</div>}
     </section>

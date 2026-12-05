@@ -24,8 +24,9 @@ describe("importação local da carteira de clientes", () => {
       city: "Recife",
       state: "PE",
       email: "ana@example.test",
+      segment: "Varejo",
     });
-    expect(client.extraFields).toEqual({ "Ramo de atividade": "Varejo" });
+    expect(client.extraFields).toEqual({});
   });
 
   it("lê JSON com coleção aninhada e preserva campos desconhecidos", () => {
@@ -36,7 +37,7 @@ describe("importação local da carteira de clientes", () => {
     const clients = parseBusinessJson(json);
     expect(clients).toHaveLength(2);
     expect(clients[0].values).toMatchObject({ tradeName: "Mercado Azul", document: "12345678000190", city: "Olinda" });
-    expect(clients[0].extraFields).toEqual({ segmento: "Alimentos" });
+    expect(clients[0].values.segment).toBe("Alimentos");
     expect(clients[1].values).toMatchObject({ name: "Oficina Norte", email: "norte@example.test", state: "PE" });
     expect(clients[1].values.legalName).toBeUndefined();
     expect(clients[1].values.document).toBeUndefined();
@@ -77,8 +78,9 @@ describe("importação local da carteira de clientes", () => {
       state: "PE",
       contact: "Marta",
       email: "marta@example.test",
+      segment: "Saúde",
     });
-    expect(client.extraFields).toEqual({ Segmento: "Saúde" });
+    expect(client.extraFields).toEqual({});
     expect(client.values.phone).toBeUndefined();
     expect(businessClientMissingFields(client.values)).toContain("phone");
   });

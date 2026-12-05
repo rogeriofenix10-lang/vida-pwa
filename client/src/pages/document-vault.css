@@ -16,6 +16,17 @@
 .document-upload p { margin: 6px 0 0; color: #9eb2c9; font-size: 13px; line-height: 1.5; }
 .button-like { display: inline-flex; align-items: center; gap: 8px; min-height: 42px; padding: 0 15px; border: 1px solid #78b9ea; border-radius: 10px; color: #e7f4ff; background: rgba(37, 99, 235, .18); font-size: 13px; font-weight: 700; cursor: pointer; white-space: nowrap; }
 .button-like:hover { background: rgba(37, 99, 235, .32); }
+.button-like:disabled { opacity: .52; cursor: not-allowed; }
+.document-drive-import { align-items: flex-start; flex-wrap: wrap; }
+.document-drive-import > div:first-child { flex: 1 1 340px; }
+.document-drive-list { flex: 1 1 100%; display: grid; gap: 4px; margin-top: 5px; }
+.document-drive-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid rgba(148,163,184,.14); }
+.document-drive-row > span { display: grid; min-width: 0; gap: 4px; }
+.document-drive-row strong { color: #dcecff; font-size: 12px; overflow-wrap: anywhere; }
+.document-drive-row small { color: #91a9c0; font-size: 10px; line-height: 1.4; overflow-wrap: anywhere; }
+.document-drive-empty { flex: 1 1 100%; margin: 0; color: #9fb3ca; }
+.document-drive-source-link { width: fit-content; color: #7dd3fc; font-size: 11px; font-weight: 700; text-decoration: underline; text-underline-offset: 2px; }
+.document-drive-source-link:hover { color: #bae6fd; }
 .document-tabs { width: min(1180px, 100%); margin: 0 auto 14px; display: flex; flex-wrap: wrap; gap: 8px; }
 .document-tabs button { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 1px solid rgba(148,163,184,.2); border-radius: 999px; color: #9fb3ca; background: rgba(15, 35, 58, .72); font-size: 12px; cursor: pointer; }
 .document-tabs button.active { border-color: rgba(56, 189, 248, .7); color: #e7f7ff; background: rgba(14, 116, 144, .32); }

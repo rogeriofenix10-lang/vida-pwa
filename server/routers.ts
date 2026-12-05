@@ -247,7 +247,7 @@ export const appRouter = router({
       if (!db) throw new Error("Banco de dados indisponível");
       return db.select().from(aiMemories).where(and(eq(aiMemories.userId, ctx.user.id), eq(aiMemories.archived, false))).orderBy(desc(aiMemories.importance), desc(aiMemories.updatedAt));
     }),
-    create: protectedProcedure.input(z.object({ content: z.string().trim().min(1).max(4000), source: z.string().max(64).optional(), category: z.enum(["preference","person","business","project","routine","fact","instruction","other"]).optional(), importance: z.number().int().min(1).max(5).optional() })).mutation(async ({ ctx, input }) => {
+    create: protectedProcedure.input(z.object({ content: z.string().trim().min(1).max(4000), storageConsent: z.literal(true), source: z.string().max(64).optional(), category: z.enum(["preference","person","business","project","routine","fact","instruction","other"]).optional(), importance: z.number().int().min(1).max(5).optional() })).mutation(async ({ ctx, input }) => {
       const db = await getDb();
       if (!db) throw new Error("Banco de dados indisponível");
       const inserted = await db.insert(aiMemories).values({ userId: ctx.user.id, content: input.content, source: input.source ?? "user-approved", category: input.category ?? inferMemoryCategory(input.content), importance: input.importance ?? 3 });
@@ -452,6 +452,7 @@ Texto: ${input.text}` },
         model: z.enum(["auto", "manus", "chatgpt", "gemini", "kimi"]).default("auto"),
         attachments: z.array(z.object({ type: z.enum(["image_url", "file_url"]), url: z.string().min(1).max(12_000_000), mimeType: z.string().max(120).optional() })).max(4).optional(),
         timeZone: z.string().max(80).optional(),
+        includeApprovedMemories: z.boolean().default(false),
       }))
       .mutation(async ({ ctx, input }) => {
         await assertAiRateLimit(ctx.user.id);
@@ -466,7 +467,9 @@ Texto: ${input.text}` },
           conversationId = Number(created[0].insertId);
         }
         await db.insert(conversationMessages).values({ conversationId, role: "user", content: input.message });
-        const approvedMemories = await retrieveRelevantMemories(db, ctx.user.id, input.message, 8);
+        const approvedMemories = input.includeApprovedMemories
+          ? await retrieveRelevantMemories(db, ctx.user.id, input.message, 8)
+          : [];
         const activeTasks = await db
           .select({ label: radarItems.label, dateLabel: radarItems.dateLabel, priority: radarItems.priority })
           .from(radarItems)

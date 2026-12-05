@@ -55,6 +55,8 @@ type BackupPayload = {
   products?: unknown[];
   offlineWorkspace?: unknown[];
   businessContacts?: unknown[];
+  businessRecords?: unknown[];
+  businessImportFiles?: BackupDocument[];
   irisDocuments?: BackupDocument[];
   irisFinances?: unknown[];
   mode?: string;
@@ -324,12 +326,12 @@ export function unzipBackupArchive(
       }
       if (entry.name === "manifest.json") {
         hasManifest = true;
-      } else if (!/^documents\/[^/\\]+$/.test(entry.name)) {
+      } else if (!/^(?:documents|business-files)\/[^/\\]+$/.test(entry.name)) {
         throw new Error("O ZIP contém um caminho de arquivo inesperado; não foi expandido.");
       }
       if (names.has(entry.name)) throw new Error("O ZIP contém nomes de entrada duplicados.");
       names.add(entry.name);
-      if (entry.name.startsWith("documents/") && entry.originalSize > MAX_LOCAL_FILE_BYTES) {
+      if (/^(?:documents|business-files)\//.test(entry.name) && entry.originalSize > MAX_LOCAL_FILE_BYTES) {
         throw new Error("Um documento do ZIP excede o limite local de 50 MB.");
       }
       return false;
@@ -371,23 +373,26 @@ function validateBackupPayload(value: unknown, zipped: boolean): asserts value i
   for (const key of collections) {
     if (!Array.isArray(payload[key])) invalidBackup(`coleção obrigatória “${key}” ausente ou inválida.`);
   }
+  if (payload.version === 3 && (!Array.isArray(payload.businessRecords) || !Array.isArray(payload.businessImportFiles))) {
+    invalidBackup("as coleções comerciais da versão 3 estão ausentes ou inválidas.");
+  }
   if (typeof payload.language !== "string" || !payload.language.trim()) {
     invalidBackup("idioma ausente ou inválido.");
   }
-  if (payload.version !== undefined && payload.version !== 1 && payload.version !== 2) {
+  if (payload.version !== undefined && payload.version !== 1 && payload.version !== 2 && payload.version !== 3) {
     invalidBackup("versão não suportada.");
   }
   if (payload.irisFinances !== undefined && !Array.isArray(payload.irisFinances)) {
     invalidBackup("a coleção “irisFinances” é inválida.");
   }
-  if (payload.irisFinances === undefined && (zipped || payload.version === 2)) {
+  if (payload.irisFinances === undefined && (zipped || payload.version === 2 || payload.version === 3)) {
     invalidBackup("a coleção obrigatória “irisFinances” está ausente.");
   }
   if (payload.backupType !== undefined && payload.backupType !== "light" && payload.backupType !== "complete") {
     invalidBackup("tipo de backup não suportado.");
   }
-  if (zipped && (payload.version !== 2 || payload.backupType !== "complete")) {
-    invalidBackup("um ZIP deve ser um backup completo versão 2.");
+  if (zipped && ((payload.version !== 2 && payload.version !== 3) || payload.backupType !== "complete")) {
+    invalidBackup("um ZIP deve ser um backup completo versão 2 ou 3.");
   }
   if (payload.mode !== undefined && payload.mode !== "demo" && payload.mode !== "connected") {
     invalidBackup("modo de execução não suportado.");
@@ -436,6 +441,30 @@ function validateBackupPayload(value: unknown, zipped: boolean): asserts value i
       base64Bytes += size;
     }
   }
+  for (const item of (payload.businessRecords ?? []) as unknown[]) {
+    if (!isRecord(item) || !requireString(item, "id")) invalidBackup("a coleção “businessRecords” contém registros inválidos.");
+  }
+  for (const item of (payload.businessImportFiles ?? []) as unknown[]) {
+    if (!isRecord(item) || !requireString(item, "id") || !requireString(item, "name") ||
+        !requireString(item, "mime") || !requireString(item, "hash") || !requireString(item, "createdAt") ||
+        typeof item.size !== "number" || !Number.isSafeInteger(item.size) || item.size < 0 ||
+        item.size > MAX_LOCAL_FILE_BYTES || item.blob !== undefined ||
+        (item.blobType !== undefined && typeof item.blobType !== "string") ||
+        (item.blobBase64 !== undefined && typeof item.blobBase64 !== "string") ||
+        (item.archivePath !== undefined && typeof item.archivePath !== "string")) {
+      invalidBackup("a coleção “businessImportFiles” contém registros ou anexos inválidos.");
+    }
+    if (!zipped && item.archivePath !== undefined) invalidBackup("um JSON não pode referenciar arquivos ZIP.");
+    if (zipped && item.archivePath !== undefined && !/^business-files\/[^/\\]+$/.test(item.archivePath)) {
+      invalidBackup("o caminho de um original comercial no ZIP está ausente ou inválido.");
+    }
+    if (zipped && item.blobBase64 !== undefined) invalidBackup("o manifest ZIP não pode conter anexos Base64 embutidos.");
+    if (typeof item.blobBase64 === "string") {
+      const size = base64DecodedLength(item.blobBase64);
+      if (size > MAX_LOCAL_FILE_BYTES) invalidBackup("um original comercial excede o limite local de 50 MB.");
+      base64Bytes += size;
+    }
+  }
   if (base64Bytes > MAX_BACKUP_UNCOMPRESSED_BYTES) invalidBackup("os anexos excedem o limite seguro total.");
   for (const item of (payload.irisFinances ?? []) as unknown[]) {
     if (!isRecord(item) || !requireString(item, "id") || !requireString(item, "description") ||
@@ -450,7 +479,7 @@ function validateBackupPayload(value: unknown, zipped: boolean): asserts value i
   if (zipped) {
     if (!isRecord(payload.integrity)) invalidBackup("o mapa de integridade ZIP está ausente.");
     for (const [path, digest] of Object.entries(payload.integrity)) {
-      if (!/^documents\/[^/\\]+$/.test(path) || typeof digest !== "string" || !/^[a-f0-9]{64}$/i.test(digest)) {
+      if (!/^(?:documents|business-files)\/[^/\\]+$/.test(path) || typeof digest !== "string" || !/^[a-f0-9]{64}$/i.test(digest)) {
         invalidBackup("o mapa de integridade ZIP contém referências inválidas.");
       }
     }
@@ -482,10 +511,14 @@ async function parseBackupBytes(bytes: Uint8Array, file: File) {
   validateBackupPayload(manifestValue, true);
   const manifest = manifestValue;
   const referencedPaths = new Set<string>();
-  for (const item of manifest.irisDocuments as BackupDocument[]) {
+  const attachedFiles = [
+    ...(manifest.irisDocuments as BackupDocument[]),
+    ...((manifest.businessImportFiles ?? []) as BackupDocument[]),
+  ];
+  for (const item of attachedFiles) {
     if (item.archivePath !== undefined) {
-      if (!/^documents\/[^/\\]+$/.test(item.archivePath) || referencedPaths.has(item.archivePath)) {
-        invalidBackup("referência de documento ZIP inválida ou duplicada.");
+      if (!/^(?:documents|business-files)\/[^/\\]+$/.test(item.archivePath) || referencedPaths.has(item.archivePath)) {
+        invalidBackup("referência de arquivo ZIP inválida ou duplicada.");
       }
       referencedPaths.add(item.archivePath);
     }
@@ -504,7 +537,7 @@ async function parseBackupBytes(bytes: Uint8Array, file: File) {
       invalidBackup(`integridade inválida no arquivo ${path}.`);
     }
   }
-  for (const item of manifest.irisDocuments as BackupDocument[]) {
+  for (const item of attachedFiles) {
     if (item.archivePath !== undefined) {
       const content = archive[item.archivePath];
       if (!content) invalidBackup(`o arquivo referenciado “${item.archivePath}” está ausente.`);
@@ -537,19 +570,21 @@ export async function buildLocalBackup(
   const includeFiles = options.includeFiles === true;
   const documents = await readLocal<BackupDocument[]>("irisDocuments", []);
   if (!Array.isArray(documents)) throw new Error("Não foi possível criar o backup: a coleção de documentos locais é inválida.");
+  const businessFiles = await readLocal<BackupDocument[]>("businessImportFiles", []);
+  if (!Array.isArray(businessFiles)) throw new Error("Não foi possível criar o backup: a coleção de originais comerciais é inválida.");
   if (includeFiles) {
-    if (documents.length + 1 > MAX_BACKUP_ZIP_ENTRIES) {
-      throw new Error(`O backup completo excede o limite de ${MAX_BACKUP_ZIP_ENTRIES - 1} documentos.`);
+    if (documents.length + businessFiles.length + 1 > MAX_BACKUP_ZIP_ENTRIES) {
+      throw new Error(`O backup completo excede o limite de ${MAX_BACKUP_ZIP_ENTRIES - 1} arquivos originais.`);
     }
     let expandedBytes = 0;
-    for (const document of documents) {
-      const blobBytes = document.blob instanceof Blob
-        ? document.blob.size
-        : typeof document.blobBase64 === "string"
-          ? base64DecodedLength(document.blobBase64)
+    for (const file of [...documents, ...businessFiles]) {
+      const blobBytes = file.blob instanceof Blob
+        ? file.blob.size
+        : typeof file.blobBase64 === "string"
+          ? base64DecodedLength(file.blobBase64)
           : 0;
       if (blobBytes > MAX_LOCAL_FILE_BYTES) {
-        throw new Error(`O documento ${String(document.name ?? "local")} excede o limite de 50 MB.`);
+        throw new Error(`O arquivo ${String(file.name ?? "local")} excede o limite de 50 MB.`);
       }
       expandedBytes += blobBytes;
       if (expandedBytes > MAX_BACKUP_UNCOMPRESSED_BYTES) {
@@ -559,7 +594,7 @@ export async function buildLocalBackup(
   }
   return {
     format: "iris-local-backup",
-    version: includeFiles ? 2 : 1,
+    version: 3,
     backupType: includeFiles ? "complete" : "light",
     exportedAt: new Date().toISOString(),
     approvals: await readLocal<IrisApproval[]>("approvals", []),
@@ -568,6 +603,8 @@ export async function buildLocalBackup(
     products: await readLocal("products", []),
     offlineWorkspace: await readLocal("offlineWorkspace", []),
     businessContacts: await readLocal("businessContacts", []),
+    businessRecords: await readLocal("businessRecords", []),
+    businessImportFiles: await Promise.all(businessFiles.map((item) => serializeDocument(item, includeFiles))),
     irisFinances: await readLocal("irisFinances", []),
     irisDocuments: await Promise.all(
       documents.map((item) => serializeDocument(item, includeFiles)),
@@ -599,24 +636,25 @@ export function downloadJson(filename: string, value: unknown) {
 export async function downloadCompleteBackupZip(filename: string) {
   const backup = await buildLocalBackup({ includeFiles: true });
   const files: Record<string, Uint8Array> = {};
-  const manifest: BackupPayload = { ...backup, irisDocuments: [] };
+  const manifest: BackupPayload = { ...backup, irisDocuments: [], businessImportFiles: [] };
   const integrity: Record<string, string> = {};
-  for (const [index, item] of (backup.irisDocuments as BackupDocument[]).entries()) {
-    const copy: BackupDocument = { ...item };
-    if (typeof copy.blobBase64 === "string") {
-      const safeName = String(copy.name ?? "documento").replace(
-        /[^\w.-]+/g,
-        "_",
-      );
-      const archivePath = `documents/${index}-${safeName || "documento"}`;
-      files[archivePath] = base64ToBytes(copy.blobBase64);
-      integrity[archivePath] = await sha256(files[archivePath]);
-      copy.archivePath = archivePath;
-      delete copy.blobBase64;
+  const appendFiles = async (items: BackupDocument[], prefix: "documents" | "business-files", target: BackupDocument[]) => {
+    for (const [index, item] of items.entries()) {
+      const copy: BackupDocument = { ...item };
+      if (typeof copy.blobBase64 === "string") {
+        const safeName = String(copy.name ?? "arquivo").replace(/[^\w.-]+/g, "_");
+        const archivePath = `${prefix}/${index}-${safeName || "arquivo"}`;
+        files[archivePath] = base64ToBytes(copy.blobBase64);
+        integrity[archivePath] = await sha256(files[archivePath]);
+        copy.archivePath = archivePath;
+        delete copy.blobBase64;
+      }
+      delete copy.blobType;
+      target.push(copy);
     }
-    delete copy.blobType;
-    (manifest.irisDocuments as BackupDocument[]).push(copy);
-  }
+  };
+  await appendFiles(backup.irisDocuments as BackupDocument[], "documents", manifest.irisDocuments!);
+  await appendFiles(backup.businessImportFiles as BackupDocument[], "business-files", manifest.businessImportFiles!);
   manifest.integrity = integrity;
   files["manifest.json"] = strToU8(JSON.stringify(manifest, null, 2));
   let expandedBytes = 0;
@@ -642,6 +680,8 @@ export async function inspectBackupFile(file: File) {
     hash: await sha256(bytes),
     type,
     documents: payload.irisDocuments!.length,
+    businessRecords: payload.businessRecords?.length ?? 0,
+    businessFiles: payload.businessImportFiles?.length ?? 0,
     size: file.size,
   };
 }
@@ -649,7 +689,21 @@ export async function inspectBackupFile(file: File) {
 export async function restoreLocalBackup(file: File): Promise<void> {
   const bytes = await readBackupFileBytes(file);
   const { payload: backup } = await parseBackupBytes(bytes, file);
-  const documents = backup.irisDocuments!.map((item) => {
+  const preserveExistingOriginals = async (key: string, items: BackupDocument[]) => {
+    if (backup.backupType === "complete") return items;
+    const existing = await readLocal<BackupDocument[]>(key, []).catch(() => []);
+    if (!Array.isArray(existing)) return items;
+    return items.map((item) => {
+      if (item.blob instanceof Blob) return item;
+      const prior = existing.find((candidate) =>
+        typeof item.hash === "string" && item.hash
+          ? candidate.hash === item.hash
+          : candidate.id === item.id,
+      );
+      return prior?.blob instanceof Blob ? { ...item, blob: prior.blob } : item;
+    });
+  };
+  const restoreFiles = (items: BackupDocument[]) => items.map((item) => {
     const restored: BackupDocument = { ...item };
     if (typeof item.blobBase64 === "string") {
       restored.blob = new Blob([base64ToBytes(item.blobBase64)], {
@@ -661,6 +715,10 @@ export async function restoreLocalBackup(file: File): Promise<void> {
     delete restored.archivePath;
     return restored;
   });
+  const documents = await preserveExistingOriginals("irisDocuments", restoreFiles(backup.irisDocuments!));
+  const businessFiles = Array.isArray(backup.businessImportFiles)
+    ? await preserveExistingOriginals("businessImportFiles", restoreFiles(backup.businessImportFiles))
+    : undefined;
 
   // Nothing is written until the complete payload and every document attachment pass validation.
   const restoreValues: Record<string, unknown> = {
@@ -672,6 +730,8 @@ export async function restoreLocalBackup(file: File): Promise<void> {
     businessContacts: backup.businessContacts!,
     irisDocuments: documents,
   };
+  if (Array.isArray(backup.businessRecords)) restoreValues.businessRecords = backup.businessRecords;
+  if (businessFiles) restoreValues.businessImportFiles = businessFiles;
   // Version-1 backups predating the finance ledger omit this collection; leave new local entries untouched.
   if (Array.isArray(backup.irisFinances)) restoreValues.irisFinances = backup.irisFinances;
   await writeLocalBatch(restoreValues);

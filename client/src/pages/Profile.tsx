@@ -1,11 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useAuth } from "@/_core/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { trpc } from "@/lib/trpc";
-import { filterAndSortMemories } from "@shared/memoryFilters";
 import { useTheme } from "@/contexts/ThemeContext";
-import { ArrowLeft, Check, Loader2, LockKeyhole, Moon, Sun, Trash2, UserRound, ShieldCheck, Database, FileText, Activity, Shield } from "lucide-react";
+import { ArrowLeft, Check, Loader2, LockKeyhole, Moon, Sun, UserRound, ShieldCheck, Database, FileText, Activity, Shield } from "lucide-react";
 import { Link } from "wouter";
 
 function decodeKey(value: string) {
@@ -23,23 +22,15 @@ export default function Profile() {
   const pushKey = trpc.notifications.publicKey.useQuery();
   const subscribePush = trpc.notifications.subscribe.useMutation();
   const sendReminder = trpc.notifications.sendTest.useMutation();
-  const memories = trpc.memory.list.useQuery(undefined, { enabled: isAuthenticated, retry: false });
   const aiKeys = trpc.ai.keys.useQuery(undefined, { enabled: isAuthenticated, retry: false });
   const healthAudits = trpc.health.audits.useQuery({ limit: 15 }, { enabled: isAuthenticated, retry: false });
   const agentEvents = trpc.control.events.useQuery({ limit: 15 }, { enabled: isAuthenticated, retry: false });
   const saveAiKey = trpc.ai.saveKey.useMutation();
   const removeAiKey = trpc.ai.removeKey.useMutation();
   const aiKeyUtils = trpc.useUtils();
-  const createMemory = trpc.memory.create.useMutation();
-  const removeMemory = trpc.memory.remove.useMutation();
-  const memoryUtils = trpc.useUtils();
   const [pushStatus, setPushStatus] = useState("");
-  const [newMemory, setNewMemory] = useState("");
   const [apiKeys, setApiKeys] = useState({ chatgpt: "", gemini: "", kimi: "" });
   const [externalAiConsent, setExternalAiConsent] = useState(() => { try { return localStorage.getItem("iris-external-ai-consent") === "true"; } catch { return false; } });
-  const [memoryQuery, setMemoryQuery] = useState("");
-  const [memorySource, setMemorySource] = useState("all");
-  const [memorySort, setMemorySort] = useState("recent");
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [saved, setSaved] = useState(false);
@@ -51,8 +42,6 @@ export default function Profile() {
     setExternalAiConsent(profile.data.externalAiConsent);
     localStorage.setItem("iris-external-ai-consent", String(profile.data.externalAiConsent));
   }, [profile.data]);
-
-  const filteredMemories = useMemo(() => filterAndSortMemories(memories.data ?? [], memoryQuery, memorySource, memorySort as "recent" | "alpha"), [memories.data, memoryQuery, memorySource, memorySort]);
 
   const save = async () => {
     setSaved(false);
@@ -86,7 +75,7 @@ export default function Profile() {
         {isAuthenticated && <div className="notification-settings"><strong>Lembretes de tarefas</strong><p>Receba avisos quando houver tarefas pendentes.</p><Button type="button" variant="outline" onClick={() => void enablePush()} disabled={subscribePush.isPending}>{subscribePush.isPending ? <Loader2 className="animate-spin" size={16} /> : null}{subscribePush.isPending ? "Ativando…" : "Ativar notificações"}</Button>{pushStatus && <span>{pushStatus}</span>}<Button type="button" variant="outline" onClick={async () => { const result = await sendReminder.mutateAsync(); setPushStatus(`Lembrete enviado para ${result.sent} dispositivo(s).`); }} disabled={sendReminder.isPending}>{sendReminder.isPending ? "Enviando…" : "Enviar lembrete agora"}</Button></div>}
         <div className="theme-settings"><div><strong>Aparência</strong><p>Escolha como o Iris aparece neste dispositivo.</p></div><Button type="button" variant="outline" onClick={() => toggleTheme?.()}>{theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}{theme === "dark" ? "Usar modo claro" : "Usar modo escuro"}</Button></div>
         {isAuthenticated && <div className="provider-key-settings"><strong>Chaves próprias de IA</strong><p>As chaves são cifradas no servidor e nunca retornadas ao navegador depois de salvas.</p><label className="consent-row"><input type="checkbox" checked={externalAiConsent} onChange={(event) => { const checked = event.target.checked; setExternalAiConsent(checked); localStorage.setItem("iris-external-ai-consent", String(checked)); void update.mutateAsync({ name, email, externalAiConsent: checked }); }} /> Autorizo o Iris a enviar mensagens e anexos ao provedor externo escolhido.</label>{(["chatgpt", "gemini", "kimi"] as const).map((provider) => <div className="provider-key-row" key={provider}><label>{provider === "chatgpt" ? "ChatGPT" : provider === "gemini" ? "Gemini" : "Kimi"}<Input type="password" value={apiKeys[provider]} onChange={(event) => setApiKeys((current) => ({ ...current, [provider]: event.target.value }))} placeholder={aiKeys.data?.[provider] ? "Chave configurada — digite para substituir" : "Cole sua chave de API"} autoComplete="off" /></label><div className="provider-key-actions"><Button type="button" variant="outline" onClick={async () => { if (!apiKeys[provider].trim()) return; await saveAiKey.mutateAsync({ provider, key: apiKeys[provider].trim() }); setApiKeys((current) => ({ ...current, [provider]: "" })); await aiKeyUtils.ai.keys.invalidate(); }} disabled={saveAiKey.isPending || !externalAiConsent}>Salvar chave</Button>{aiKeys.data?.[provider] && <Button type="button" variant="ghost" onClick={async () => { await removeAiKey.mutateAsync({ provider }); await aiKeyUtils.ai.keys.invalidate(); }}>Remover</Button>}</div></div>)}</div>}
-        {isAuthenticated && <div className="memory-settings"><strong>Memória autorizada</strong><p>O Iris só usa informações que você salvar aqui. Você pode apagar qualquer item quando quiser.</p><div className="memory-filters"><Input value={memoryQuery} onChange={(event) => setMemoryQuery(event.target.value)} placeholder="Buscar memória" aria-label="Buscar memória" /><select value={memorySource} onChange={(event) => setMemorySource(event.target.value)} aria-label="Filtrar memórias por origem"><option value="all">Todas as origens</option><option value="user-approved">Aprovadas por mim</option></select><select value={memorySort} onChange={(event) => setMemorySort(event.target.value)} aria-label="Ordenar memórias"><option value="recent">Mais recentes</option><option value="alpha">Ordem alfabética</option></select></div><div className="memory-entry"><Input value={newMemory} onChange={(event) => setNewMemory(event.target.value)} placeholder="Ex.: prefiro respostas objetivas" maxLength={500} /><Button type="button" onClick={async () => { if (!newMemory.trim()) return; await createMemory.mutateAsync({ content: newMemory.trim() }); setNewMemory(""); await memoryUtils.memory.list.invalidate(); }} disabled={createMemory.isPending}>Salvar memória</Button></div><div className="memory-list">{filteredMemories.map((memory) => <div className="memory-row" key={memory.id}><span>{memory.content}</span><button type="button" aria-label={`Apagar memória ${memory.content}`} onClick={async () => { await removeMemory.mutateAsync({ id: memory.id }); await memoryUtils.memory.list.invalidate(); }}><Trash2 size={15} /></button></div>)}</div></div>}
+        {isAuthenticated && <div className="memory-settings"><strong>Memória da Íris</strong><p>Gerencie memórias com consentimento de armazenamento e controle de uso separado.</p><Link href="/configuracoes" className="back-link">Abrir Memória da Íris em Configurações</Link></div>}
         {isAuthenticated && (
           <div className="notification-settings" style={{ border: "1px solid rgba(56, 189, 248, 0.35)", background: "rgba(10, 20, 38, 0.85)" }}>
             <div style={{ display: "flex", alignItems: "center", gap: 8 }}>

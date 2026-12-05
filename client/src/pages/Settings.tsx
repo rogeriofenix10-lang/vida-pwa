@@ -16,6 +16,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { lockIrisAccess } from "@/lib/irisWorker";
 import RemoteAccessGate from "@/components/RemoteAccessGate";
+import IrisMemorySettings from "@/components/IrisMemorySettings";
+import IrisSyncSettings from "@/components/IrisSyncSettings";
 
 const REMOTE_OPT_IN_KEY = "iris.remoteOptIn";
 const PIN_PATTERN = /^\d{4,12}$/;
@@ -48,6 +50,9 @@ export default function Settings() {
     } else {
       safeWriteLocalStorage("iris.mode", "demo");
       safeRemoveLocalStorage(REMOTE_OPT_IN_KEY);
+      safeRemoveLocalStorage("iris.sync.consent.documents");
+      safeRemoveLocalStorage("iris.sync.consent.finances");
+      safeRemoveLocalStorage("iris.sync.documents.includeOriginals");
       lockIrisAccess();
     }
     window.dispatchEvent(new Event("iris-mode-changed"));
@@ -212,6 +217,9 @@ export default function Settings() {
           <summary>Controle dos serviços remotos</summary>
           <RemoteAccessGate />
         </details>
+
+        <IrisMemorySettings />
+        <IrisSyncSettings />
 
         <div className="notification-settings">
           <strong>Privacidade e custo</strong>

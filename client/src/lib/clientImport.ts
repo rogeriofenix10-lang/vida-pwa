@@ -40,6 +40,7 @@ const aliases: Record<BusinessClientField, string[]> = {
   tradeName: ["nome fantasia", "fantasia", "nome comercial", "trade name", "tradename", "nome de exibicao"],
   document: ["cnpj", "cpf", "cnpj cpf", "cpf cnpj", "documento", "documento fiscal", "tax id", "document"],
   economicGroup: ["grupo economico", "grupo empresarial", "grupo", "holding", "economic group", "economicgroup"],
+  segment: ["segmento", "segment", "ramo de atividade", "ramo", "setor", "industry", "business segment"],
   address: ["endereco", "logradouro", "rua", "avenida", "street", "address"],
   neighborhood: ["bairro", "neighborhood", "district"],
   number: ["numero", "número", "n", "no", "address number"],

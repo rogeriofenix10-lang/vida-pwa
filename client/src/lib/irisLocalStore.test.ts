@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createHash } from "node:crypto";
 import { zipSync } from "fflate";
 import {
   assertLocalFileSize,
   clearFinancialDocumentsIfCount,
   clearFinancialLedgerIfCount,
+  buildLocalBackup,
   csvCell,
   inspectBackupFile,
   MAX_BACKUP_UNCOMPRESSED_BYTES,
@@ -19,6 +21,7 @@ function fakeLocalRecords(initial: Record<string, unknown>) {
     createObjectStore: vi.fn(),
     close: vi.fn(),
     transaction: () => {
+      let completionScheduled = false;
       const transaction: {
         oncomplete: (() => void) | null;
         onabort: (() => void) | null;
@@ -43,7 +46,10 @@ function fakeLocalRecords(initial: Record<string, unknown>) {
         put: (value: unknown, key: string) => {
           records.set(key, structuredClone(value));
           const request = { result: key, onsuccess: null, onerror: null };
-          setTimeout(() => transaction.oncomplete?.(), 0);
+          if (!completionScheduled) {
+            completionScheduled = true;
+            setTimeout(() => transaction.oncomplete?.(), 0);
+          }
           return request as unknown as IDBRequest<IDBValidKey>;
         },
       };
@@ -181,6 +187,85 @@ describe("ZIP preflight limits", () => {
     expect(centralDirectoryOffset).toBeGreaterThanOrEqual(0);
     view.setUint32(centralDirectoryOffset + 24, MAX_BACKUP_UNCOMPRESSED_BYTES + 1, true);
     expect(() => unzipBackupArchive(mutated)).toThrow("não foi expandido");
+  });
+});
+
+describe("business data backups", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("includes CRM records and business-file metadata in v3, embedding originals only in complete backups", async () => {
+    const blob = new Blob(["nome,empresa\nAna,Exemplo"], { type: "text/csv" });
+    const record = { id: "client-1", kind: "cliente", name: "Ana", createdAt: "2026-12-01T00:00:00.000Z" };
+    const importFile = {
+      id: "source-1", name: "clientes.csv", mime: "text/csv", size: blob.size,
+      hash: "a".repeat(64), createdAt: "2026-12-01T00:00:00.000Z", blob,
+      purpose: "client-import", relatedRecordIds: ["client-1"],
+    };
+    const { factory } = fakeLocalRecords({ businessRecords: [record], businessImportFiles: [importFile] });
+    vi.stubGlobal("indexedDB", factory);
+    vi.stubGlobal("window", { indexedDB: factory, dispatchEvent: vi.fn() });
+    vi.stubGlobal("localStorage", { getItem: () => "demo" });
+
+    const light = await buildLocalBackup();
+    expect(light.version).toBe(3);
+    expect(light.businessRecords).toEqual([record]);
+    expect(light.businessImportFiles[0]).toMatchObject({ id: "source-1", hash: "a".repeat(64) });
+    expect(light.businessImportFiles[0].blob).toBeUndefined();
+
+    const complete = await buildLocalBackup({ includeFiles: true });
+    expect(complete.businessImportFiles[0].blobBase64).toBeTypeOf("string");
+  });
+
+  it("preserves matching local originals when restoring a light backup", async () => {
+    const documentBlob = new Blob(["documento original"]);
+    const businessBlob = new Blob(["clientes original"], { type: "text/csv" });
+    const { factory, records } = fakeLocalRecords({
+      irisDocuments: [{ id: "doc-1", name: "contrato.pdf", mime: "application/pdf", createdAt: "2026-12-01", hash: "doc-hash", blob: documentBlob }],
+      businessImportFiles: [{ id: "source-1", name: "clientes.csv", mime: "text/csv", createdAt: "2026-12-01", size: businessBlob.size, hash: "source-hash", blob: businessBlob, purpose: "client-import" }],
+    });
+    vi.stubGlobal("indexedDB", factory);
+    vi.stubGlobal("window", { indexedDB: factory, dispatchEvent: vi.fn() });
+    vi.stubGlobal("localStorage", { setItem: vi.fn() });
+    const backup = {
+      format: "iris-local-backup", version: 3, backupType: "light", language: "pt-BR",
+      approvals: [], mediaHistory: [], products: [], offlineWorkspace: [], businessContacts: [],
+      businessRecords: [{ id: "client-1", name: "Ana" }],
+      businessImportFiles: [{ id: "source-1", name: "clientes.csv", mime: "text/csv", size: businessBlob.size, hash: "source-hash", createdAt: "2026-12-01", purpose: "client-import" }],
+      irisDocuments: [{ id: "doc-1", name: "contrato.pdf", mime: "application/pdf", createdAt: "2026-12-01", hash: "doc-hash" }],
+      irisFinances: [], mode: "demo",
+    };
+    const bytes = new TextEncoder().encode(JSON.stringify(backup));
+    const file = { name: "backup.json", type: "application/json", size: bytes.byteLength, arrayBuffer: async () => bytes.slice().buffer } as unknown as File;
+
+    await restoreLocalBackup(file);
+
+    expect(await (records.get("irisDocuments") as Array<{ blob: Blob }>)[0].blob.text()).toBe("documento original");
+    expect(await (records.get("businessImportFiles") as Array<{ blob: Blob }>)[0].blob.text()).toBe("clientes original");
+    expect(records.get("businessRecords")).toEqual([{ id: "client-1", name: "Ana" }]);
+  });
+
+  it("verifies and restores commercial originals from a complete v3 ZIP", async () => {
+    const source = new TextEncoder().encode("clientes originais");
+    const archivePath = "business-files/0-clientes.csv";
+    const digest = createHash("sha256").update(source).digest("hex");
+    const manifest = {
+      format: "iris-local-backup", version: 3, backupType: "complete", language: "pt-BR",
+      approvals: [], mediaHistory: [], products: [], offlineWorkspace: [], businessContacts: [],
+      businessRecords: [{ id: "client-1", name: "Ana" }],
+      businessImportFiles: [{ id: "source-1", name: "clientes.csv", mime: "text/csv", size: source.byteLength, hash: digest, createdAt: "2026-12-01", purpose: "client-import", archivePath }],
+      irisDocuments: [], irisFinances: [], integrity: { [archivePath]: digest }, mode: "demo",
+    };
+    const archive = zipSync({ "manifest.json": new TextEncoder().encode(JSON.stringify(manifest)), [archivePath]: source });
+    const { factory, records } = fakeLocalRecords({});
+    vi.stubGlobal("indexedDB", factory);
+    vi.stubGlobal("window", { indexedDB: factory, dispatchEvent: vi.fn() });
+    vi.stubGlobal("localStorage", { setItem: vi.fn() });
+    const file = { name: "backup-completo.zip", type: "application/zip", size: archive.byteLength, arrayBuffer: async () => archive.slice().buffer } as unknown as File;
+
+    await restoreLocalBackup(file);
+
+    expect(await (records.get("businessImportFiles") as Array<{ blob: Blob }>)[0].blob.text()).toBe("clientes originais");
+    expect(records.get("businessRecords")).toEqual([{ id: "client-1", name: "Ana" }]);
   });
 });
 

@@ -104,12 +104,12 @@ describe("carteira comercial local", () => {
   });
 
   it("filtra por nome, grupo, cidade e UF e exporta todas as colunas e extras filtrados", () => {
-    const first = client();
+    const first = client({ importFileName: "clientes-recife.xlsx" });
     const second = client({ id: "client-2", name: "Loja Norte", economicGroup: "Grupo Norte", city: "Olinda", state: "PE", extraFields: { regime: "especial" } });
-    expect(filterBusinessClients([first, second], { group: "aurora", city: "recife", state: "pe" })).toEqual([first]);
+    expect(filterBusinessClients([first, second], { group: "aurora", city: "recife", state: "pe", segment: "varejo", source: "clientes-recife" })).toEqual([first]);
     const csv = businessClientExportCsv([first]);
     expect(csv).toContain("Grupo econômico");
-    expect(csv).toContain("segmento");
+    expect(csv).toContain("Segmento");
     expect(csv).toContain("varejo");
     expect(csv).not.toContain("especial");
     const json = businessClientExportJson([first], { city: "Recife" });

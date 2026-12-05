@@ -28,8 +28,9 @@ export function memoryScore(content: string, query: string, importance = 0) {
 export async function retrieveRelevantMemories(db: MySql2Database<any>, userId: number, query: string, limit = 8) {
   const q = tokens(query);
   const conditions = q.length ? q.slice(0, 6).map(t => like(aiMemories.content, `%${t}%`)) : [];
+  const approvedSources = or(eq(aiMemories.source, "user-approved"), eq(aiMemories.source, "agent-approved"));
   const rows = await db.select({ id: aiMemories.id, content: aiMemories.content, source: aiMemories.source, category: aiMemories.category, importance: aiMemories.importance, lastAccessedAt: aiMemories.lastAccessedAt })
-    .from(aiMemories).where(and(eq(aiMemories.userId, userId), eq(aiMemories.archived, false), ...(conditions.length ? [or(...conditions)] : [])))
+    .from(aiMemories).where(and(eq(aiMemories.userId, userId), eq(aiMemories.archived, false), approvedSources, ...(conditions.length ? [or(...conditions)] : [])))
     .orderBy(desc(aiMemories.importance), desc(aiMemories.updatedAt)).limit(Math.max(limit * 4, 20));
   const ranked = rows.map(r => ({ ...r, score: memoryScore(r.content, query, r.importance) })).sort((a,b) => b.score - a.score || b.importance - a.importance).slice(0, limit);
   if (ranked.length) await db.update(aiMemories).set({ lastAccessedAt: new Date() }).where(and(eq(aiMemories.userId, userId), or(...ranked.map(r => eq(aiMemories.id, r.id)))));

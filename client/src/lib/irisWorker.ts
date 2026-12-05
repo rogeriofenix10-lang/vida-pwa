@@ -20,11 +20,43 @@ const MAX_DEVICE_NAME_LENGTH = 100;
 const ACCESS_CHANGED_EVENT = "iris-access-changed";
 const DEVICE_STATUS_EVENT = "iris-device-auth-status";
 const REMOTE_OPT_IN_KEY = "iris.remoteOptIn";
+export const IRIS_MEMORY_STORAGE_CONSENT_KEY = "iris.memory.remoteStorageConsent";
+export const IRIS_MEMORY_USE_KEY = "iris.memory.useApprovedMemories";
 const REFRESH_LOCK_NAME = "iris-device-refresh";
 
 export const IRIS_WORKER_URL = String(
   import.meta.env.VITE_IRIS_WORKER_URL ?? DEFAULT_WORKER_URL,
 ).replace(/\/$/, "");
+
+export function areApprovedMemoriesEnabled() {
+  try { return typeof localStorage !== "undefined" && localStorage.getItem(IRIS_MEMORY_STORAGE_CONSENT_KEY) === "1" && localStorage.getItem(IRIS_MEMORY_USE_KEY) === "1"; }
+  catch { return false; }
+}
+
+export function isIrisMemoryStorageEnabled() {
+  try { return typeof localStorage !== "undefined" && localStorage.getItem(IRIS_MEMORY_STORAGE_CONSENT_KEY) === "1"; }
+  catch { return false; }
+}
+
+export function setIrisMemoryStorageEnabled(enabled: boolean) {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    if (enabled) localStorage.setItem(IRIS_MEMORY_STORAGE_CONSENT_KEY, "1");
+    else localStorage.removeItem(IRIS_MEMORY_STORAGE_CONSENT_KEY);
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("iris-memory-storage-consent-changed"));
+    return true;
+  } catch { return false; }
+}
+
+export function setApprovedMemoriesEnabled(enabled: boolean) {
+  try {
+    if (typeof localStorage === "undefined") return false;
+    if (enabled && !isIrisMemoryStorageEnabled()) return false;
+    if (enabled) localStorage.setItem(IRIS_MEMORY_USE_KEY, "1");
+    else localStorage.removeItem(IRIS_MEMORY_USE_KEY);
+    return true;
+  } catch { return false; }
+}
 
 let workerBearerToken: string | null = null;
 let workerTokenExpiresAt: number | null = null;
@@ -617,12 +649,22 @@ function isIrisAuthenticationRejection(data: { error?: string; details?: string 
   return /^(?:Autenticação necessária\.|Token ausente, inválido ou expirado\.|X-Iris-User não é aceito\.)$/.test(data.error ?? "");
 }
 
-function responseError(status: number, data: { error?: string; details?: string }) {
+export class IrisWorkerResponseError extends Error {
+  constructor(
+    readonly status: number,
+    readonly data: Record<string, unknown> & { error?: string; details?: string },
+  ) {
+    super(data.error || data.details || `Worker HTTP ${status}`);
+    this.name = "IrisWorkerResponseError";
+  }
+}
+
+function responseError(status: number, data: Record<string, unknown> & { error?: string; details?: string }) {
   if (status === 401 && isIrisAuthenticationRejection(data)) {
     clearMemoryAccess();
-    return new Error("O acesso remoto expirou ou foi recusado. Desbloqueie os serviços conectados e tente novamente.");
+    return new IrisWorkerResponseError(status, { ...data, error: "O acesso remoto expirou ou foi recusado. Desbloqueie os serviços conectados e tente novamente." });
   }
-  return new Error(data.error || data.details || `Worker HTTP ${status}`);
+  return new IrisWorkerResponseError(status, data);
 }
 
 async function fetchBearerRequest(path: string, init: RequestInit, token: string) {
@@ -655,12 +697,50 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return data;
 }
 
+async function fetchBearerBinary(path: string, token: string) {
+  const headers = new Headers({ Accept: "*/*", Authorization: `Bearer ${token}` });
+  return fetch(`${IRIS_WORKER_URL}${path}`, {
+    credentials: "omit",
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    headers,
+  });
+}
+
+async function requestBinary(path: string) {
+  const token = await requireBearerToken();
+  let response = await fetchBearerBinary(path, token);
+  const firstFailure = response.status === 401
+    ? (await response.clone().json().catch(() => ({}))) as { error?: string; details?: string }
+    : null;
+  if (response.status === 401 && firstFailure && isIrisAuthenticationRejection(firstFailure)) {
+    const refreshed = await refreshFromStoredDevice(localGeneration);
+    if (refreshed && refreshed !== token && isIrisRemoteModeEnabled()) {
+      response = await fetchBearerBinary(path, refreshed);
+      if (response.status === 401) {
+        const failure = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+        if (isIrisAuthenticationRejection(failure)) await lockIrisAccess();
+        throw responseError(response.status, failure);
+      }
+    }
+  }
+  if (!response.ok) {
+    const failure = (await response.json().catch(() => ({}))) as { error?: string; details?: string };
+    throw responseError(response.status, failure);
+  }
+  return {
+    blob: await response.blob(),
+    mime: response.headers.get("Content-Type")?.split(";")[0] || "application/octet-stream",
+  };
+}
+
 export function askIrisWorker(message: string, messages?: Array<{ role: string; text: string }>) {
   return request<WorkerResponse>("/", {
     method: "POST",
     body: JSON.stringify({
       message,
       messages: messages?.slice(-20),
+      includeApprovedMemories: areApprovedMemoriesEnabled(),
       clockContext: createIrisClockContext(),
     }),
   });
@@ -692,6 +772,71 @@ export type IrisDataKind =
 
 export type IrisDataRow = Record<string, unknown> & { id?: string };
 
+export type IrisSyncCollection = "documents" | "finances";
+export type IrisSyncRecord = {
+  id: string;
+  payload: IrisDataRow;
+  revision: number;
+  updatedAt: string;
+  deletedAt: string | null;
+};
+
+export function isIrisSyncConsentGranted(collection: IrisSyncCollection) {
+  try { return typeof localStorage !== "undefined" && localStorage.getItem(`iris.sync.consent.${collection}`) === "1"; }
+  catch { return false; }
+}
+
+function requireIrisSyncConsent(collection: IrisSyncCollection) {
+  if (!isIrisSyncConsentGranted(collection)) {
+    throw new Error(`A sincronização de ${collection === "documents" ? "documentos" : "finanças"} não foi autorizada neste aparelho.`);
+  }
+}
+
+export async function loadIrisSyncRecords(collection: IrisSyncCollection) {
+  requireIrisSyncConsent(collection);
+  return request<{ items: IrisSyncRecord[]; truncated: boolean }>(`/sync/records/${collection}`);
+}
+
+export async function saveIrisSyncRecord(
+  collection: IrisSyncCollection,
+  id: string,
+  payload: IrisDataRow,
+  expectedRevision: number | null,
+  deleted = false,
+) {
+  requireIrisSyncConsent(collection);
+  try {
+    const result = await request<{ ok: true; item: IrisSyncRecord | null }>(
+      `/sync/records/${collection}/${encodeURIComponent(id)}`,
+      {
+        method: "PUT",
+        body: JSON.stringify({ expectedRevision, payload, deleted }),
+      },
+    );
+    return { ok: true as const, item: result.item };
+  } catch (error) {
+    if (error instanceof IrisWorkerResponseError && error.status === 409) {
+      const current = error.data.current;
+      return {
+        ok: false as const,
+        current: current && typeof current === "object" ? current as IrisSyncRecord : null,
+      };
+    }
+    throw error;
+  }
+}
+
+export type IrisMemory = {
+  id: string;
+  content: string;
+  category: "preference" | "personal" | "work" | "workflow" | "other";
+  source: string;
+  importance: number;
+  created_at: string;
+  updated_at: string;
+  revision: number;
+};
+
 export async function loadIrisData(kind: IrisDataKind) {
   return request<{ items: IrisDataRow[] }>(`/data/${kind}`);
 }
@@ -700,6 +845,32 @@ export async function saveIrisData(kind: Exclude<IrisDataKind, "conversations">,
   return request<{ ok: boolean; id: string }>(`/data/${kind}`, {
     method: "POST",
     body: JSON.stringify(value),
+  });
+}
+
+export async function loadIrisMemories() {
+  return request<{ items: IrisMemory[] }>("/data/memories");
+}
+
+export async function saveIrisMemory(value: {
+  id?: string;
+  content: string;
+  category: IrisMemory["category"];
+  importance: number;
+  expectedRevision: number;
+}) {
+  if (!isIrisMemoryStorageEnabled()) {
+    throw new Error("O armazenamento remoto de memórias não foi autorizado neste aparelho.");
+  }
+  return request<{ ok: boolean; id: string; revision: number }>("/data/memories", {
+    method: "POST",
+    body: JSON.stringify({ ...value, storageConsent: true }),
+  });
+}
+
+export async function deleteIrisMemory(id: string, revision: number) {
+  return request<{ ok: boolean; id: string }>(`/data/memories/${encodeURIComponent(id)}?revision=${encodeURIComponent(String(revision))}`, {
+    method: "DELETE",
   });
 }
 
@@ -860,10 +1031,15 @@ export type GoogleDriveFile = {
   webViewLink?: string;
   parents?: string[];
   trashed?: boolean;
+  capabilities?: { canDownload?: boolean };
 };
 
 export function googleDriveFiles(query = "") {
   return request<{ files?: GoogleDriveFile[] }>(`/google/drive/files?q=${encodeURIComponent(query)}`);
+}
+
+export function downloadGoogleDriveFile(id: string) {
+  return requestBinary(`/google/drive/files/${encodeURIComponent(id)}/content`);
 }
 
 export function googleDriveCreateFolder(name: string, confirm = false) {

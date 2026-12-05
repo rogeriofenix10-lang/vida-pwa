@@ -1,7 +1,7 @@
 import { useAuth } from "@/_core/hooks/useAuth";
 import { trpc } from "@/lib/trpc";
 import { Button } from "@/components/ui/button";
-import { ArrowLeft, CheckCircle2, CircleOff, ExternalLink, LockKeyhole, ShieldCheck } from "lucide-react";
+import { ArrowLeft, CheckCircle2, CircleOff, ExternalLink, LockKeyhole, RefreshCw, ShieldCheck } from "lucide-react";
 import { Link } from "wouter";
 import RemoteAccessGate from "@/components/RemoteAccessGate";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -32,6 +32,8 @@ export default function Connections() {
   const [googleOAuthPending, setGoogleOAuthPending] = useState(false);
   const [googleStatusLoading, setGoogleStatusLoading] = useState(false);
   const [workerGoogleConnections, setWorkerGoogleConnections] = useState<Set<string>>(() => new Set());
+  const [workerGoogleStatuses, setWorkerGoogleStatuses] = useState<Record<string, "authorized" | "not-authorized" | "error">>({});
+  const [lastGoogleStatusCheck, setLastGoogleStatusCheck] = useState("");
   const [googleStatusWarning, setGoogleStatusWarning] = useState("");
   const failedReads = useRef({ policy: false, integrations: false });
 
@@ -43,6 +45,8 @@ export default function Connections() {
   const refreshGoogleStatuses = useCallback(async () => {
     if (!remoteAccessUnlocked) {
       setWorkerGoogleConnections(new Set());
+      setWorkerGoogleStatuses({});
+      setLastGoogleStatusCheck("");
       setGoogleStatusWarning("");
       setGoogleStatusLoading(false);
       return;
@@ -54,12 +58,16 @@ export default function Connections() {
       googleCalendarStatus(),
     ]);
     const next = new Set<string>();
+    const statuses: Record<string, "authorized" | "not-authorized" | "error"> = {};
     results.forEach((result, index) => {
-      if (result.status === "fulfilled" && result.value.authorized) {
-        next.add(GOOGLE_PRODUCTS[index]);
-      }
+      const provider = GOOGLE_PRODUCTS[index];
+      if (result.status === "rejected") statuses[provider] = "error";
+      else if (result.value.authorized) { statuses[provider] = "authorized"; next.add(provider); }
+      else statuses[provider] = "not-authorized";
     });
     setWorkerGoogleConnections(next);
+    setWorkerGoogleStatuses(statuses);
+    setLastGoogleStatusCheck(new Date().toISOString());
     setGoogleStatusWarning(
       results.some((result) => result.status === "rejected")
         ? "Não foi possível confirmar o status de todas as conexões Google. Verifique o acesso remoto e atualize a página."
@@ -133,12 +141,15 @@ export default function Connections() {
     const isConnected = connected.has(provider);
     const isGoogle = provider.startsWith("google:");
     const isVerified = isConnected && (!isGoogle || (remoteAccessUnlocked && !googleStatusLoading));
+    const googleState = workerGoogleStatuses[provider];
     const statusText = isGoogle
       ? !remoteAccessUnlocked
         ? "Acesso remoto bloqueado"
         : googleStatusLoading
           ? "Verificando conexão…"
-          : isConnected
+          : googleState === "error"
+            ? "Falha ao consultar"
+            : isConnected
             ? "Conectado ao Worker"
             : "Não autorizado no Worker"
       : isConnected
@@ -152,6 +163,7 @@ export default function Connections() {
           {statusText}
         </span>
       </div>
+      {isGoogle && lastGoogleStatusCheck && <small style={{ color: "var(--iris-muted, #8796a8)", fontSize: 11 }}>Última checagem: {new Date(lastGoogleStatusCheck).toLocaleString("pt-BR")}</small>}
       <Button type="button" variant="outline" onClick={onConnect} disabled={connectorOAuth.isPending || (isGoogle && (!remoteAccessUnlocked || googleOAuthPending))}>
         {isGoogle && !remoteAccessUnlocked ? "Desbloqueie para conectar" : isConnected ? "Reconectar" : "Conectar"}<ExternalLink size={15} />
       </Button>
@@ -164,6 +176,14 @@ export default function Connections() {
     <div className="profile-heading"><div className="profile-icon"><LockKeyhole size={22} /></div><div><div className="eyebrow">IRIS 5.5.1 · PWA LOCAL</div><h1>Conexões e permissões</h1><p>Conecte contas somente depois de revisar as regras de acesso.</p></div></div>
     <div className="notification-settings"><strong><ShieldCheck size={17}/> Regra de segurança ativa</strong><p>A IRIS só consulta serviços conectados quando você pede. Alterações de Agenda exigem confirmação específica e uma autorização de uso único; o Gmail permanece somente para leitura e não envia mensagens.</p><div className="memory-row"><span>Acesso ao Worker</span><b role="status">{remoteAccessUnlocked ? "Unlocked · desbloqueado" : "Locked · bloqueado"}</b></div><div className="memory-row"><span>Consultar serviços</span><b>Sob pedido</b></div><div className="memory-row"><span>Alterar Agenda / enviar e-mail</span><b>Confirmação necessária · envio Gmail bloqueado</b></div></div>
     {!isAuthenticated && <div className="notification-settings"><strong>Conexões Google</strong><p>Na publicação móvel, Gmail, Drive e Calendar usam o acesso remoto da IRIS; não é necessário entrar em uma conta Manus para autorizar o Google.</p></div>}
+    <div className="memory-settings">
+      <strong>Saúde das conexões Google</strong>
+      <p>O status confirma se a autorização está disponível no Worker; não executa leituras de e-mail, Drive ou Agenda.</p>
+      <Button type="button" variant="outline" onClick={() => void refreshGoogleStatuses()} disabled={!remoteAccessUnlocked || googleStatusLoading}>
+        <RefreshCw size={15} /> {googleStatusLoading ? "Verificando…" : "Atualizar status"}
+      </Button>
+      {lastGoogleStatusCheck && <small>Última checagem geral: {new Date(lastGoogleStatusCheck).toLocaleString("pt-BR")}</small>}
+    </div>
     <h2>Google</h2>
     {GOOGLE.map(x => card(`google:${x.product}`, x.label, x.description, () => void connectGoogle(x.product)))}
     {isAuthenticated && <><h2>Meta</h2>{META.map(x => card(`meta:${x.product}`, x.label, x.description, () => void connectMeta(x.product)))}</>}
