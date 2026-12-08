@@ -341,8 +341,8 @@ export default function BusinessHub() {
       setReview({ file, hash, format: result.format, method: result.method, warnings: result.warnings, candidates });
       setImportProgress("");
       setMessage(result.candidates.length
-        ? `${result.candidates.length} registro(s) candidato(s) preparado(s) para revisão; nenhum dado foi salvo ou enviado.`
-        : "Arquivo lido localmente. Não foram encontrados clientes identificáveis para revisar.");
+        ? `${result.candidates.length} cliente(s) encontrado(s). Revise a lista e clique em “Salvar clientes”.`
+        : "Arquivo lido, mas nenhum cliente foi encontrado. Use colunas como Nome, Empresa, CNPJ, E-mail ou Telefone.");
     } catch (error) {
       setImportProgress("");
       setMessage(error instanceof Error ? error.message : "Não foi possível ler o arquivo neste dispositivo.");
@@ -533,7 +533,7 @@ export default function BusinessHub() {
     <section className="business-section business-import">
       <div className="business-section-heading"><div><span className="eyebrow">IMPORTAÇÃO LOCAL</span><h2>Revisar antes de salvar</h2></div><span className="business-local-chip"><ShieldCheck size={14} /> Nada é enviado automaticamente</span></div>
       <p>Formatos legíveis aqui: PDF (camada de texto ou OCR), CSV, JSON, TXT, XLSX e DOCX. Cada candidato é editável e selecionável; campos ausentes ficam vazios. Duplicatas claras são sinalizadas, não substituem cadastros.</p>
-      <label className="business-upload-button"><Upload size={16} /><span>{importBusy ? "Lendo arquivo local…" : "Escolher relação de clientes"}<small>PDF, CSV, JSON, TXT, XLSX ou DOCX · até 50 MB</small></span><input type="file" accept=".pdf,.csv,.json,.txt,.xlsx,.docx,application/pdf,text/csv,application/json,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={importBusy} onChange={(event) => {
+      <label className="business-upload-button"><Upload size={16} /><span>{importBusy ? "Lendo arquivo…" : "Importar arquivo de clientes"}<small>PDF, CSV, JSON, TXT, XLSX ou DOCX · até 50 MB</small></span><input type="file" accept=".pdf,.csv,.json,.txt,.xlsx,.docx,application/pdf,text/csv,application/json,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={importBusy} onChange={(event) => {
         const file = event.target.files?.[0];
         event.currentTarget.value = "";
         void selectImportFile(file);
@@ -554,7 +554,7 @@ export default function BusinessHub() {
             </div>
           </details>;
         })}
-        <div className="business-review-footer"><span>{selectedImportCount} selecionado(s) · {duplicateCount} duplicata(s) provável(is) não selecionável(is)</span><Button type="button" disabled={importBusy} onClick={() => void confirmImport()}><ShieldCheck size={15} /> Confirmar e guardar original</Button></div>
+        <div className="business-review-footer"><span>{selectedImportCount} cliente(s) selecionado(s) · {duplicateCount} possível(is) duplicata(s)</span><Button type="button" disabled={importBusy || selectedImportCount === 0} onClick={() => void confirmImport()}><ShieldCheck size={15} /> {importBusy ? "Salvando…" : "Salvar clientes"}</Button></div>
       </div>}
     </section>
 
@@ -584,7 +584,7 @@ export default function BusinessHub() {
       {operations.length === 0 ? <p className="business-empty">Nenhum outro registro comercial para exibir.</p> : operations.map((item) => <div className="business-operation-row" key={item.id}><span><b>{labels[item.kind]} · {item.name}</b><small>{item.company || "Sem empresa"} · {item.amount ? money(item.amount) : "sem valor"} · {item.status || "status não informado"}{item.notes ? ` · ${item.notes}` : ""}{item.fileName ? ` · ${item.fileName}` : ""}</small></span><div className="business-row-actions">{(item.localFileId || item.storageKey) && <Button type="button" size="icon-sm" variant="ghost" onClick={() => void downloadRecordFile(item)} aria-label={`Baixar ${item.fileName || item.name}`}><FileDown size={15} /></Button>}<Button type="button" size="icon-sm" variant="ghost" onClick={() => void remove(item.id)} aria-label={`Excluir ${item.name}`}><Trash2 size={15} /></Button></div></div>)}
     </section>
 
-    <div className="business-sync-footer"><div><strong>Sincronização remota opcional</strong><small>{pendingSyncCount} registro(s) pendente(s). Importação nunca inicia envio; arquivos de relação não são enviados.</small></div><Button type="button" variant="outline" disabled={syncing || pendingSyncCount === 0} onClick={() => void syncExplicitly()}><ShieldCheck size={15} /> {syncing ? "Sincronizando…" : "Sincronizar com confirmação"}</Button></div>
+    <div className="business-sync-footer"><div><strong>Sincronização opcional</strong><small>{pendingSyncCount ? `${pendingSyncCount} registro(s) aguardando sincronização. ` : "Nenhum registro aguardando sincronização. "}A importação nunca envia arquivos automaticamente.</small></div><Button type="button" variant="outline" disabled={syncing} onClick={() => void syncExplicitly()}><ShieldCheck size={15} /> {syncing ? "Sincronizando…" : "Sincronizar agora"}</Button></div>
     {message && <div className="profile-message business-message" role="status">{message}</div>}
   </div></main>;
 }
