@@ -83,19 +83,49 @@ export function preserveBlockedStatementData<T extends FinancialStatementSnapsho
 const isReliable = (reading: DocumentReadResult) =>
   Boolean(reading.text.trim()) && (reading.method !== "ocr" || reading.confidence >= 45);
 
+async function readFinancialSource(
+  file: File,
+  onProgress?: (progress: OcrProgress) => void,
+  forceOcr = false,
+): Promise<DocumentReadResult> {
+  if (/\.xlsx$/i.test(file.name) || /spreadsheetml|excel/.test(file.type)) {
+    onProgress?.({ status: "Lendo todas as planilhas XLSX localmente", progress: 0.2 });
+    const excelModule = await import("read-excel-file/browser");
+    const sheets = await excelModule.default(file);
+    const text = sheets
+      .flatMap((sheet) => (sheet.data as readonly (readonly unknown[])[]).map((row) =>
+        row.map((value) => value instanceof Date && Number.isFinite(value.getTime())
+          ? value.toISOString().slice(0, 10)
+          : String(value ?? "").trim()).join("\t"),
+      ))
+      .filter((row) => row.trim())
+      .join("\n")
+      .slice(0, 300000);
+    onProgress?.({ status: "Planilha XLSX lida; preparando prévia dos lançamentos", progress: 1 });
+    return {
+      text,
+      method: text ? "text-layer" : "empty",
+      confidence: text ? 100 : 0,
+      pages: sheets.length,
+      warning: text ? undefined : "A planilha foi aberta, mas não contém texto reconhecível.",
+    };
+  }
+  return readDocumentText(file, onProgress, { forceOcr });
+}
+
 /** Local text first; retry the actual PDF images if no transaction could be read. */
 export async function readFinancialDocument(
   file: File,
   onProgress?: (progress: OcrProgress) => void,
   forceOcr = false,
 ) {
-  let reading = await readDocumentText(file, onProgress, { forceOcr });
+  let reading = await readFinancialSource(file, onProgress, forceOcr);
   let statement = parseCardStatement(reading.text);
   const isPdf = file.type === "application/pdf" || /\.pdf$/i.test(file.name);
   if (isPdf && !forceOcr && (!statement.expenses.length || !isReliable(reading))) {
     onProgress?.({ status: "Conferindo a imagem das páginas para encontrar transações", progress: 0 });
     try {
-      const fallback = await readDocumentText(file, onProgress, { forceOcr: true });
+      const fallback = await readFinancialSource(file, onProgress, true);
       const retried = parseCardStatement(fallback.text);
       if (isReliable(fallback) && (!isReliable(reading) || retried.expenses.length > statement.expenses.length)) {
         reading = fallback;

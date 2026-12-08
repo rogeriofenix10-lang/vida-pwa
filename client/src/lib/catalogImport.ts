@@ -189,6 +189,32 @@ function matchHeaders(values: string[]): HeaderMatch[] | null {
   return found.has("name") ? matches : null;
 }
 
+export function parseProductRows(rows: readonly (readonly unknown[])[]): ProductDraft[] {
+  const nonEmpty = rows.filter((row) => row.some((value) => String(value ?? "").trim() !== ""));
+  if (!nonEmpty.length) throw new Error("A planilha não contém produtos válidos. Nenhuma alteração foi feita.");
+  if (nonEmpty.length > MAX_CATALOG_ROWS + 1) throw new Error(`A planilha ultrapassa ${MAX_CATALOG_ROWS.toLocaleString("pt-BR")} produtos.`);
+  const headers = nonEmpty[0].map((value) => String(value ?? "").trim());
+  const matches = matchHeaders(headers);
+  if (!matches) throw new Error("Cabeçalho inválido: informe pelo menos a coluna ‘nome’ e use colunas de produto reconhecidas.");
+  const products: ProductDraft[] = [];
+  const invalidLines: number[] = [];
+  nonEmpty.slice(1).forEach((row, rowIndex) => {
+    if (row.length > headers.length) { invalidLines.push(rowIndex + 2); return; }
+    const product: ProductDraft = { ...blankProductDraft };
+    let invalid = false;
+    for (const { field, index } of matches) {
+      const value = String(row[index] ?? "").trim();
+      if (value.length > MAX_CATALOG_FIELD_LENGTH || value.includes("\0")) invalid = true;
+      product[field] = value;
+    }
+    if (invalid || !product.name) invalidLines.push(rowIndex + 2);
+    else products.push(product);
+  });
+  if (invalidLines.length) throw new Error(`Planilha rejeitada: ${invalidLines.length} linha(s) inválida(s). Nenhuma alteração foi feita.`);
+  if (!products.length) throw new Error("A planilha não contém produtos válidos. Nenhuma alteração foi feita.");
+  return products;
+}
+
 export function parseProductCsv(text: string): ProductDraft[] {
   const choices = ([",", ";"] as const).flatMap((delimiter) => {
     try {

@@ -22,6 +22,7 @@ import {
   mergeCatalogProducts,
   parseProductCsv,
   parseProductJson,
+  parseProductRows,
   productCsv,
   type CatalogImportProduct,
   type Product,
@@ -227,9 +228,13 @@ export default function ProductCatalog() {
         incoming = parseProductCsv(await file.text());
       } else if (extension === "json") {
         incoming = parseProductJson(await file.text());
+      } else if (extension === "xlsx") {
+        const excelModule = await import("read-excel-file/browser");
+        const sheets = await excelModule.default(file);
+        incoming = sheets.flatMap((sheet) => parseProductRows(sheet.data as readonly (readonly unknown[])[]));
       } else {
         throw new Error(
-          "Escolha um arquivo .csv ou .json. PDF e formatos Office podem ser arquivados como originais, mas não são convertidos automaticamente em produtos.",
+          "Escolha um arquivo .csv, .json ou .xlsx. PDF e outros formatos Office podem ser arquivados como originais, mas não são convertidos automaticamente em produtos.",
         );
       }
       setPendingImport({ fileName: file.name, products: incoming });
@@ -438,10 +443,10 @@ export default function ProductCatalog() {
               className="button-like"
               aria-disabled={!loaded || importBusy}
             >
-              Importar produtos (CSV/JSON)
+              Importar produtos (CSV/JSON/XLSX)
               <input
                 type="file"
-                accept=".csv,.json,text/csv,application/json"
+                accept=".csv,.json,.xlsx,text/csv,application/json,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
                 hidden
                 disabled={!loaded || importBusy}
                 onChange={(event) => {
