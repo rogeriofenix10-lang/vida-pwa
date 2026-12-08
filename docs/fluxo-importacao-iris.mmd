@@ -1,0 +1,30 @@
+flowchart TD
+    A[Abra a Íris e entre no módulo correto] --> B{O que você quer importar?}
+
+    B -->|Clientes| C[Administração Comercial]
+    C --> C1[Role até IMPORTAÇÃO LOCAL]
+    C1 --> C2[Clique em Importar arquivo de clientes]
+    C2 --> C3[Escolha XLSX, CSV, PDF, JSON, TXT ou DOCX]
+    C3 --> C4[Revise os clientes encontrados]
+    C4 --> C5[Clique em Salvar clientes]
+    C5 --> C6[Visualize em CARTEIRA > Clientes]
+
+    B -->|Contas a pagar / fatura| F[Finanças]
+    F --> F1[Clique em Importar fatura ou extrato]
+    F1 --> F2[Escolha PDF, XLSX ou CSV]
+    F2 --> F3[Revise cada lançamento separado]
+    F3 --> F4[Confirme somente os lançamentos corretos]
+    F4 --> F5[Visualize em Contas a pagar, despesas e relatórios]
+
+    B -->|Fornecedor, pedido, comissão, meta ou inadimplência| G[Administração Comercial]
+    G --> G1[Em Novo registro manual, escolha o Tipo de registro]
+    G1 --> G2[Preencha Nome ou referência]
+    G2 --> G3[Preencha valor, status e observações]
+    G3 --> G4[Clique em Salvar registro]
+    G4 --> G5[Visualize em GESTÃO OPERACIONAL]
+
+    H[Campo Anexar original local] -.-> H1[É apenas anexo do cadastro manual]
+    H1 -.-> H2[Não importa clientes nem lança contas]
+
+    classDef wrong fill:#3b1720,stroke:#ff6b78,color:#fff;
+    class H,H1,H2 wrong;

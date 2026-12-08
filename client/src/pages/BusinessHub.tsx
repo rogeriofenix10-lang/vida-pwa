@@ -158,6 +158,25 @@ function importedRecord(candidate: BusinessClientCandidate, id: string, hash: st
   };
 }
 
+function updatedImportedRecord(existing: BusinessRecord, candidate: BusinessClientCandidate, hash: string, fileName: string): BusinessRecord {
+  const values = Object.fromEntries(Object.entries(candidate.values).filter(([, value]) => typeof value === "string" && value.trim())) as BusinessClientValues;
+  const name = values.name?.trim() || values.legalName?.trim() || values.tradeName?.trim() || existing.name;
+  return {
+    ...existing,
+    ...values,
+    name,
+    company: values.legalName?.trim() || existing.company,
+    email: values.email?.trim() || existing.email,
+    phone: values.phone?.trim() || existing.phone,
+    notes: values.notes?.trim() || existing.notes,
+    extraFields: { ...(existing.extraFields ?? {}), ...candidate.extraFields },
+    importFileHash: hash,
+    importFileName: fileName,
+    needsSync: true,
+    remoteSyncedAt: undefined,
+  };
+}
+
 function pdfFieldLines(record: BusinessRecord) {
   const lines = BUSINESS_CLIENT_FIELDS.map((field) => {
     const value = record[field];
@@ -245,7 +264,7 @@ export default function BusinessHub() {
     ? annotateBusinessClientDuplicates(review.candidates, items.filter((item) => item.kind === "cliente"))
     : [], [review, items]);
   const duplicateCount = reviewCandidates.filter((candidate) => candidate.duplicateReason).length;
-  const selectedImportCount = reviewCandidates.filter((candidate) => candidate.selected && !candidate.duplicateReason).length;
+  const selectedImportCount = reviewCandidates.filter((candidate) => candidate.selected).length;
   const pendingSyncCount = items.filter((item) => item.needsSync === true || !item.remoteSyncedAt).length;
 
   const setFilter = (field: keyof typeof filters, value: string) => setFilters((current) => ({ ...current, [field]: value }));
@@ -361,7 +380,7 @@ export default function BusinessHub() {
   const confirmImport = async () => {
     if (!review) return;
     const candidates = annotateBusinessClientDuplicates(review.candidates, items.filter((item) => item.kind === "cliente"));
-    const chosen = candidates.filter((candidate) => candidate.selected && !candidate.duplicateReason);
+    const chosen = candidates.filter((candidate) => candidate.selected);
     const missingIdentity = chosen.filter((candidate) =>
       ![candidate.values.name, candidate.values.legalName, candidate.values.tradeName].some((value) => value?.trim()),
     );
@@ -369,18 +388,28 @@ export default function BusinessHub() {
       setMessage(`${missingIdentity.length} candidato(s) sem nome, razão social ou nome fantasia não podem ser salvos. Preencha um desses campos na revisão.`);
       return;
     }
-    const newIds = chosen.map(() => crypto.randomUUID());
-    const additions = chosen.map((candidate, index) => importedRecord(candidate, newIds[index], review.hash, review.file.name));
-    const nextItems = [...additions, ...items];
-    const storedFile = uniqueFileRecord(files, review.file, review.hash, "client-import", additions.map((item) => item.id));
-    if (!window.confirm(`Guardar o original ${review.file.name} neste dispositivo e adicionar ${additions.length} cliente(s) revisado(s)?${duplicateCount ? ` ${duplicateCount} duplicata(s) provável(is) ficarão de fora.` : ""} Nada será enviado ao serviço remoto.`)) return;
+    const newCandidates = chosen.filter((candidate) => !candidate.duplicateReason);
+    const updateCandidates = chosen.filter((candidate) => Boolean(candidate.duplicateReason && candidate.duplicateOf?.id));
+    const additions = newCandidates.map((candidate) => importedRecord(candidate, crypto.randomUUID(), review.hash, review.file.name));
+    const updates = updateCandidates.flatMap((candidate) => {
+      const existing = items.find((item) => item.id === candidate.duplicateOf?.id);
+      return existing ? [updatedImportedRecord(existing, candidate, review.hash, review.file.name)] : [];
+    });
+    if (!additions.length && !updates.length) {
+      setMessage("Selecione ao menos um cliente novo ou uma duplicata para atualizar.");
+      return;
+    }
+    const updateById = new Map(updates.map((item) => [item.id, item]));
+    const nextItems = [...additions, ...items.map((item) => updateById.get(item.id) ?? item)];
+    const storedFile = uniqueFileRecord(files, review.file, review.hash, "client-import", [...additions, ...updates].map((item) => item.id));
+    if (!window.confirm(`Guardar o original ${review.file.name} neste dispositivo, adicionar ${additions.length} cliente(s) e atualizar ${updates.length} cadastro(s) revisado(s)? Nada será enviado ao serviço remoto.`)) return;
     setImportBusy(true);
     try {
       await writeLocalBatch({ businessRecords: nextItems, businessImportFiles: storedFile.files });
       setItems(nextItems);
       setFiles(storedFile.files);
       setReview(null);
-      setMessage(`${additions.length} cliente(s) salvo(s) localmente. Original preservado com hash SHA-256; sincronização remota não foi iniciada.`);
+      setMessage(`${additions.length} novo(s) e ${updates.length} cadastro(s) atualizado(s) localmente. Original preservado; sincronização remota não foi iniciada.`);
     } catch (error) {
       setMessage(error instanceof Error ? `Não foi possível confirmar a importação local: ${error.message}` : "Não foi possível salvar o lote local.");
     } finally {
@@ -546,7 +575,7 @@ export default function BusinessHub() {
           const missing = businessClientMissingFields(candidate.values);
           const title = candidate.values.name || candidate.values.legalName || candidate.values.tradeName || `Cliente candidato ${index + 1}`;
           return <details className={`business-candidate ${candidate.duplicateReason ? "is-duplicate" : ""}`} key={`${review.hash}-${index}`}>
-            <summary><input type="checkbox" checked={candidate.selected && !candidate.duplicateReason} disabled={Boolean(candidate.duplicateReason)} onClick={(event) => event.stopPropagation()} onChange={(event) => updateCandidate(index, (current) => ({ ...current, selected: event.target.checked }))} aria-label={`Selecionar ${title}`} /><span><strong>{title}</strong><small>{missing.length ? `${missing.length} campo(s) ausente(s)` : "Campos reconhecidos"}{candidate.sourceLine ? ` · origem linha/bloco ${candidate.sourceLine}` : ""}</small></span>{candidate.duplicateReason && <em>Possível duplicata · {candidate.duplicateReason}{candidate.duplicateOf?.name ? ` de ${candidate.duplicateOf.name}` : ""}</em>}</summary>
+            <summary><input type="checkbox" checked={candidate.selected} onClick={(event) => event.stopPropagation()} onChange={(event) => updateCandidate(index, (current) => ({ ...current, selected: event.target.checked }))} aria-label={`${candidate.duplicateReason ? "Atualizar" : "Selecionar"} ${title}`} /><span><strong>{title}</strong><small>{missing.length ? `${missing.length} campo(s) ausente(s)` : "Campos reconhecidos"}{candidate.sourceLine ? ` · origem linha/bloco ${candidate.sourceLine}` : ""}</small></span>{candidate.duplicateReason && <em>Duplicata provável · marque para atualizar o cadastro de {candidate.duplicateOf?.name || title}</em>}</summary>
             <div className="business-candidate-body">
               {candidate.warnings.map((warning, warningIndex) => <div className="business-review-warning" key={`${warningIndex}-${warning}`}>{warning}</div>)}
               {missing.length > 0 && <p className="business-missing-fields"><strong>Não encontrados:</strong> {missing.map((field) => BUSINESS_CLIENT_FIELD_LABELS[field]).join(", ")}. Os campos não foram preenchidos automaticamente.</p>}
