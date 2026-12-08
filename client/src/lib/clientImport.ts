@@ -6,6 +6,7 @@ import {
   type BusinessClientCandidate,
   type BusinessClientField,
   type BusinessClientValues,
+  type BusinessKind,
 } from "@/lib/businessRecords";
 
 export type ClientImportFormat = "CSV" | "JSON" | "XLSX" | "DOCX" | "TXT" | "PDF";
@@ -88,6 +89,24 @@ function valueToText(value: unknown): string {
   return "";
 }
 
+function businessKindFromValue(value: unknown): BusinessKind | undefined {
+  const normalized = normalizeLabel(value);
+  if (normalized.includes("fornecedor")) return "fornecedor";
+  if (normalized.includes("pedido")) return "pedido";
+  if (normalized.includes("comissao")) return "comissao";
+  if (normalized.includes("meta")) return "meta";
+  if (normalized.includes("inadimpl")) return "inadimplencia";
+  if (normalized.includes("cliente")) return "cliente";
+  return undefined;
+}
+
+function recordKindFromExtraFields(extraFields: Record<string, string>): BusinessKind | undefined {
+  const typeField = Object.entries(extraFields).find(([key]) =>
+    ["tipo", "registro", "modulo", "kind", "tipo de registro", "tipo registro"].includes(normalizeLabel(key)),
+  );
+  return typeField ? businessKindFromValue(typeField[1]) : undefined;
+}
+
 function newCandidate(
   values: BusinessClientValues,
   extraFields: Record<string, string>,
@@ -95,7 +114,7 @@ function newCandidate(
 ): BusinessClientCandidate {
   const name = values.name?.trim() || values.legalName?.trim() || values.tradeName?.trim();
   if (name && !values.name) values.name = name;
-  return { values, extraFields, warnings: [], selected: true, sourceLine };
+  return { values, extraFields, recordKind: recordKindFromExtraFields(extraFields) ?? "cliente", warnings: [], selected: true, sourceLine };
 }
 
 function candidateFromObject(row: RawRow, sourceLine?: number): BusinessClientCandidate {

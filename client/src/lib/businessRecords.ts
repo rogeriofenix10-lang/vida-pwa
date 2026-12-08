@@ -81,6 +81,7 @@ export type BusinessClientLike = Partial<BusinessClientValues> & {
 export type BusinessClientCandidate = {
   values: BusinessClientValues;
   extraFields: Record<string, string>;
+  recordKind?: BusinessKind;
   warnings: string[];
   selected: boolean;
   duplicateReason?: string;

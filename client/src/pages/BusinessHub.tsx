@@ -139,13 +139,15 @@ async function sha256File(file: Blob) {
 function importedRecord(candidate: BusinessClientCandidate, id: string, hash: string, fileName: string): BusinessRecord {
   const values = Object.fromEntries(Object.entries(candidate.values).filter(([, value]) => typeof value === "string" && value.trim())) as BusinessClientValues;
   const name = values.name?.trim() || values.legalName?.trim() || values.tradeName?.trim() || "";
+  const extraAmount = Object.entries(candidate.extraFields).find(([key]) => /^(valor|amount|total|preco|preço|montante)$/i.test(key.trim()));
+  const amount = Number(String(extraAmount?.[1] ?? "0").replace(/\./g, "").replace(",", ".")) || 0;
   return {
     ...values,
     id,
-    kind: "cliente",
+    kind: candidate.recordKind ?? "cliente",
     name,
     company: values.legalName || "",
-    amount: 0,
+    amount,
     status: values.status || "",
     notes: values.notes || "",
     createdAt: new Date().toISOString(),
@@ -356,12 +358,12 @@ export default function BusinessHub() {
       const candidates = annotateBusinessClientDuplicates(
         result.candidates.map((candidate) => ({ ...candidate, selected: true })),
         items.filter((item) => item.kind === "cliente"),
-      ).map((candidate) => candidate.duplicateReason ? { ...candidate, selected: false } : candidate);
+      ).map((candidate) => candidate.recordKind !== "cliente" ? { ...candidate, duplicateReason: undefined, duplicateOf: undefined } : candidate.duplicateReason ? { ...candidate, selected: false } : candidate);
       setReview({ file, hash, format: result.format, method: result.method, warnings: result.warnings, candidates });
       setImportProgress("");
       setMessage(result.candidates.length
-        ? `${result.candidates.length} cliente(s) encontrado(s). Revise a lista e clique em “Salvar clientes”.`
-        : "Arquivo lido, mas nenhum cliente foi encontrado. Use colunas como Nome, Empresa, CNPJ, E-mail ou Telefone.");
+        ? `${result.candidates.length} registro(s) encontrado(s). Revise o tipo, os campos e clique em “Salvar registros”.`
+        : "Arquivo lido, mas nenhum registro foi encontrado. Use colunas como Tipo, Nome, Empresa, Valor, Status, CNPJ, E-mail ou Telefone.");
     } catch (error) {
       setImportProgress("");
       setMessage(error instanceof Error ? error.message : "Não foi possível ler o arquivo neste dispositivo.");
@@ -388,28 +390,28 @@ export default function BusinessHub() {
       setMessage(`${missingIdentity.length} candidato(s) sem nome, razão social ou nome fantasia não podem ser salvos. Preencha um desses campos na revisão.`);
       return;
     }
-    const newCandidates = chosen.filter((candidate) => !candidate.duplicateReason);
-    const updateCandidates = chosen.filter((candidate) => Boolean(candidate.duplicateReason && candidate.duplicateOf?.id));
+    const newCandidates = chosen.filter((candidate) => !candidate.duplicateReason || candidate.recordKind !== "cliente");
+    const updateCandidates = chosen.filter((candidate) => candidate.recordKind === "cliente" && Boolean(candidate.duplicateReason && candidate.duplicateOf?.id));
     const additions = newCandidates.map((candidate) => importedRecord(candidate, crypto.randomUUID(), review.hash, review.file.name));
     const updates = updateCandidates.flatMap((candidate) => {
       const existing = items.find((item) => item.id === candidate.duplicateOf?.id);
       return existing ? [updatedImportedRecord(existing, candidate, review.hash, review.file.name)] : [];
     });
     if (!additions.length && !updates.length) {
-      setMessage("Selecione ao menos um cliente novo ou uma duplicata para atualizar.");
+      setMessage("Selecione ao menos um registro novo ou uma duplicata de cliente para atualizar.");
       return;
     }
     const updateById = new Map(updates.map((item) => [item.id, item]));
     const nextItems = [...additions, ...items.map((item) => updateById.get(item.id) ?? item)];
     const storedFile = uniqueFileRecord(files, review.file, review.hash, "client-import", [...additions, ...updates].map((item) => item.id));
-    if (!window.confirm(`Guardar o original ${review.file.name} neste dispositivo, adicionar ${additions.length} cliente(s) e atualizar ${updates.length} cadastro(s) revisado(s)? Nada será enviado ao serviço remoto.`)) return;
+    if (!window.confirm(`Guardar o original ${review.file.name} neste dispositivo, adicionar ${additions.length} registro(s) e atualizar ${updates.length} cliente(s) revisado(s)? Nada será enviado ao serviço remoto.`)) return;
     setImportBusy(true);
     try {
       await writeLocalBatch({ businessRecords: nextItems, businessImportFiles: storedFile.files });
       setItems(nextItems);
       setFiles(storedFile.files);
       setReview(null);
-      setMessage(`${additions.length} novo(s) e ${updates.length} cadastro(s) atualizado(s) localmente. Original preservado; sincronização remota não foi iniciada.`);
+      setMessage(`${additions.length} registro(s) novo(s) e ${updates.length} cliente(s) atualizado(s) localmente. Original preservado; sincronização remota não foi iniciada.`);
     } catch (error) {
       setMessage(error instanceof Error ? `Não foi possível confirmar a importação local: ${error.message}` : "Não foi possível salvar o lote local.");
     } finally {
@@ -534,7 +536,7 @@ export default function BusinessHub() {
 
   return <main className="profile-page business-page"><div className="profile-card business-card">
     <Link href="/" className="back-link"><ArrowLeft size={16} /> Voltar ao início</Link>
-    <div className="profile-heading business-heading"><div className="profile-icon"><BriefcaseBusiness size={22} /></div><div><div className="eyebrow">IRIS COMERCIAL · LOCAL FIRST</div><h1>Clientes e gestão comercial</h1><p>Importe uma relação, revise cada campo e salve somente após confirmar. Arquivos e registros permanecem neste dispositivo por padrão.</p></div></div>
+    <div className="profile-heading business-heading"><div className="profile-icon"><BriefcaseBusiness size={22} /></div><div><div className="eyebrow">IRIS COMERCIAL · LOCAL FIRST</div><h1>Clientes e gestão comercial</h1><p>Clientes são o cadastro principal. Importe planilhas ou bases, revise cada tipo e campo e salve somente após confirmar.</p></div></div>
 
     <div className="business-privacy"><ShieldCheck size={18} /><div><strong>Privacidade e armazenamento</strong><p>PDF/OCR, planilhas e documentos Office são lidos localmente. Importações nunca iniciam sincronização. O limite de cada arquivo é 50 MB; PDFs também seguem os limites informados pelo leitor local.</p></div></div>
 
@@ -562,7 +564,7 @@ export default function BusinessHub() {
     <section className="business-section business-import">
       <div className="business-section-heading"><div><span className="eyebrow">IMPORTAÇÃO LOCAL</span><h2>Revisar antes de salvar</h2></div><span className="business-local-chip"><ShieldCheck size={14} /> Nada é enviado automaticamente</span></div>
       <p>Formatos legíveis aqui: PDF (camada de texto ou OCR), CSV, JSON, TXT, XLSX e DOCX. Cada candidato é editável e selecionável; campos ausentes ficam vazios. Duplicatas claras são sinalizadas, não substituem cadastros.</p>
-      <label className="business-upload-button"><Upload size={16} /><span>{importBusy ? "Lendo arquivo…" : "Importar arquivo de clientes"}<small>PDF, CSV, JSON, TXT, XLSX ou DOCX · até 50 MB</small></span><input type="file" accept=".pdf,.csv,.json,.txt,.xlsx,.docx,application/pdf,text/csv,application/json,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={importBusy} onChange={(event) => {
+      <label className="business-upload-button"><Upload size={16} /><span>{importBusy ? "Lendo arquivo…" : "Importar planilha ou arquivo comercial"}<small>Clientes, fornecedores, pedidos, comissões, metas e inadimplência · PDF, CSV, JSON, TXT, XLSX ou DOCX</small></span><input type="file" accept=".pdf,.csv,.json,.txt,.xlsx,.docx,application/pdf,text/csv,application/json,text/plain,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.openxmlformats-officedocument.wordprocessingml.document" disabled={importBusy} onChange={(event) => {
         const file = event.target.files?.[0];
         event.currentTarget.value = "";
         void selectImportFile(file);
@@ -573,7 +575,7 @@ export default function BusinessHub() {
         {review.warnings.map((warning, index) => <div className="business-review-warning" key={`${index}-${warning}`}>{warning}</div>)}
         {review.candidates.map((candidate, index) => {
           const missing = businessClientMissingFields(candidate.values);
-          const title = candidate.values.name || candidate.values.legalName || candidate.values.tradeName || `Cliente candidato ${index + 1}`;
+          const title = candidate.values.name || candidate.values.legalName || candidate.values.tradeName || `${labels[candidate.recordKind ?? "cliente"]} candidato ${index + 1}`;
           return <details className={`business-candidate ${candidate.duplicateReason ? "is-duplicate" : ""}`} key={`${review.hash}-${index}`}>
             <summary><input type="checkbox" checked={candidate.selected} onClick={(event) => event.stopPropagation()} onChange={(event) => updateCandidate(index, (current) => ({ ...current, selected: event.target.checked }))} aria-label={`${candidate.duplicateReason ? "Atualizar" : "Selecionar"} ${title}`} /><span><strong>{title}</strong><small>{missing.length ? `${missing.length} campo(s) ausente(s)` : "Campos reconhecidos"}{candidate.sourceLine ? ` · origem linha/bloco ${candidate.sourceLine}` : ""}</small></span>{candidate.duplicateReason && <em>Duplicata provável · marque para atualizar o cadastro de {candidate.duplicateOf?.name || title}</em>}</summary>
             <div className="business-candidate-body">
@@ -583,7 +585,7 @@ export default function BusinessHub() {
             </div>
           </details>;
         })}
-        <div className="business-review-footer"><span>{selectedImportCount} cliente(s) selecionado(s) · {duplicateCount} possível(is) duplicata(s)</span><Button type="button" disabled={importBusy || selectedImportCount === 0} onClick={() => void confirmImport()}><ShieldCheck size={15} /> {importBusy ? "Salvando…" : "Salvar clientes"}</Button></div>
+        <div className="business-review-footer"><span>{selectedImportCount} registro(s) selecionado(s) · {duplicateCount} possível(is) duplicata(s) de cliente</span><Button type="button" disabled={importBusy || selectedImportCount === 0} onClick={() => void confirmImport()}><ShieldCheck size={15} /> {importBusy ? "Salvando…" : "Salvar registros"}</Button></div>
       </div>}
     </section>
 

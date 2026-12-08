@@ -210,8 +210,8 @@ function parseExpenseLinesInternal(text: string): InternalParse {
 
     const matches = amountMatches(row);
     if (!matches.length) {
-      previous = row;
-      previousIndex = index;
+      previous = previous ? `${previous} ${row}` : row;
+      if (previousIndex < 0) previousIndex = index;
       continue;
     }
 

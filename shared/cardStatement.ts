@@ -104,12 +104,13 @@ function extractHeaderMetadata(header: string): { institution?: CardInstitution;
   return { ...(institution ? { institution } : {}), ...(brand ? { brand } : {}) };
 }
 
-function transactionSectionText(text: string): { text: string; header: string; hasSections: boolean } {
+function transactionSectionText(text: string): { text: string; fallbackText: string; header: string; hasSections: boolean } {
   const lines = text.split(/\r?\n/);
   const firstMarker = lines.findIndex(line => sectionMarkerPattern.test(line));
-  if (firstMarker < 0) return { text, header: "", hasSections: false };
+  if (firstMarker < 0) return { text, fallbackText: text, header: "", hasSections: false };
 
   const transactions: string[] = [];
+  const fallbackTransactions: string[] = [];
   let active = false;
   for (const line of lines) {
     if (sectionStartPattern.test(line)) {
@@ -120,9 +121,17 @@ function transactionSectionText(text: string): { text: string; header: string; h
       active = false;
       continue;
     }
-    if (active && datedRowPattern.test(line)) transactions.push(line);
+    if (active) {
+      fallbackTransactions.push(line);
+      if (datedRowPattern.test(line)) transactions.push(line);
+    }
   }
-  return { text: transactions.join("\n"), header: lines.slice(0, firstMarker).join("\n"), hasSections: true };
+  return {
+    text: transactions.join("\n"),
+    fallbackText: fallbackTransactions.join("\n"),
+    header: lines.slice(0, firstMarker).join("\n"),
+    hasSections: true,
+  };
 }
 
 const cardholderLabelPattern = /^(?:nome\s+do\s+titular(?:\s+do\s+cartao)?|titular\s+do\s+cartao|titular|nome\s+do\s+portador(?:\s+do\s+cartao)?|portador\s*\/\s*nome\s+do\s+portador|portador(?:\s+do\s+cartao)?|cardholder(?:\s+name)?)(?=$|[\s:：=|/])/i;
@@ -391,8 +400,17 @@ export function parseCardStatement(text: string): ParsedCardStatement {
       ? lines.slice(firstTransactionIndex).join("\n")
       : "";
   const cardholder = detectCardholderInHeader(header);
-  const expenseParse = parseExpenseLinesWithDiagnostics(stripCardholderFields(transactionText));
-  const expenses = expenseParse.expenses;
+  let expenseParse = parseExpenseLinesWithDiagnostics(stripCardholderFields(transactionText));
+  let expenses = expenseParse.expenses;
+  let usedLayoutFallback = false;
+  if (selection.hasSections && expenses.length === 0 && selection.fallbackText.trim()) {
+    const fallbackParse = parseExpenseLinesWithDiagnostics(stripCardholderFields(selection.fallbackText));
+    if (fallbackParse.expenses.length > 0) {
+      expenseParse = fallbackParse;
+      expenses = fallbackParse.expenses;
+      usedLayoutFallback = true;
+    }
+  }
   const metadata = extractHeaderMetadata(redactFinancialIdentifiers(header));
   const statementTotal = extractStatementTotal(redactFinancialIdentifiers(text));
   const statementDue = extractStatementDueAtDetails(text);
@@ -400,6 +418,7 @@ export function parseCardStatement(text: string): ParsedCardStatement {
 
   if (redactFinancialIdentifiers(text) !== text) warnings.push("Identificadores financeiros foram removidos antes de devolver os lançamentos.");
   if (selection.hasSections) warnings.push("Foram consideradas somente linhas datadas nas seções de transações/compras; pagamentos e continuações não são despesas.");
+  if (usedLayoutFallback) warnings.push("Foi aplicado um fallback seguro para linhas em colunas ou com data, descrição e valor quebrados; os lançamentos continuam sujeitos à revisão.");
   if (statementDue.conflict) warnings.push("Foram encontrados vencimentos explícitos divergentes; o vencimento da fatura não foi definido.");
   if (statementDue.invalid) warnings.push("Uma data de vencimento explícita inválida foi ignorada.");
   if (expenseParse.ambiguousAmountRows > 0) warnings.push("Uma ou mais linhas com múltiplos valores sem critério confiável foram ignoradas.");

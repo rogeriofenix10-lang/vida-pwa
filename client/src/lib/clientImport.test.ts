@@ -54,6 +54,16 @@ describe("importação local da carteira de clientes", () => {
     expect(client.values.document).toBeUndefined();
   });
 
+  it("classifica registros comerciais pelo Tipo e preserva valor desconhecido para confirmação", () => {
+    const [order] = parseBusinessRows([
+      ["Tipo", "Nome", "Valor", "Status", "Número do pedido"],
+      ["Pedido", "Pedido 1042", "1.250,90", "aberto", "1042"],
+    ]);
+    expect(order.recordKind).toBe("pedido");
+    expect(order.values.name).toBe("Pedido 1042");
+    expect(order.extraFields).toMatchObject({ Valor: "1.250,90", "Número do pedido": "1042" });
+  });
+
   it("interpreta texto em blocos com rótulos como saída de camada de texto PDF sem inventar ausências", () => {
     const text = [
       "Nome: Clínica São Bento",

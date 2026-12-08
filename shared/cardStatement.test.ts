@@ -61,6 +61,59 @@ describe("parseCardStatement", () => {
     ]);
   });
 
+  it("usa fallback para linhas Nubank em colunas sem aceitar o total como compra", () => {
+    const statement = parseCardStatement([
+      "Nu Pagamentos S.A.",
+      "RESUMO DA FATURA",
+      "Total a pagar R$ 6.056,45",
+      "TRANSAÇÕES",
+      "Data Estabelecimento Valor",
+      "• 05/11 HOTEL AURORA R$ 420,00",
+      "• 06/11 MERCADO CENTRAL R$ 185,90",
+      "Vencimento 23/11/2026",
+    ].join("\n"));
+
+    expect(statement.statementTotal).toBe(6056.45);
+    expect(statement.expenses.map((row) => [row.date, row.amount, row.category])).toEqual([
+      ["05/11", 420, "Hotel"],
+      ["06/11", 185.9, "Supermercado"],
+    ]);
+    expect(statement.expenses.map((row) => row.source).join(" ")).not.toContain("6.056,45");
+    expect(statement.warnings.some((warning) => warning.includes("fallback seguro"))).toBe(true);
+  });
+
+  it("combina data, descrição e valor quebrados em linhas consecutivas", () => {
+    const statement = parseCardStatement([
+      "TRANSAÇÕES",
+      "Data Estabelecimento",
+      "12/11",
+      "Farmácia Central",
+      "R$ 73,40",
+      "13/11",
+      "Hotel Aurora",
+      "R$ 310,00",
+    ].join("\n"));
+
+    expect(statement.expenses.map((row) => [row.date, row.amount, row.category])).toEqual([
+      ["12/11", 73.4, "Farmácia"],
+      ["13/11", 310, "Hotel"],
+    ]);
+  });
+
+  it("mantém zero lançamentos quando a seção contém somente total e vencimento", () => {
+    const statement = parseCardStatement([
+      "Nubank",
+      "RESUMO DA FATURA",
+      "Total a pagar R$ 6.056,45",
+      "TRANSAÇÕES",
+      "Vencimento 23/11/2026",
+    ].join("\n"));
+
+    expect(statement.statementTotal).toBe(6056.45);
+    expect(statement.expenses).toEqual([]);
+    expect(statement.warnings.some((warning) => warning.includes("Nenhuma despesa"))).toBe(true);
+  });
+
   it("omite linha multi-valor ambígua e avisa sem devolver nome ou valores da linha", () => {
     const statement = parseCardStatement([
       "TRANSAÇÕES",

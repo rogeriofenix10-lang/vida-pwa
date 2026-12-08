@@ -37,15 +37,17 @@ Se o arquivo aparecer em **Anexar original local**, cancele essa seleção e use
 
 A Íris não deve criar lançamentos quando o arquivo não tiver texto legível ou dados suficientes.
 
-## 3. Cadastrar fornecedor, pedido, comissão, meta ou inadimplência
+## 3. Cadastrar cliente e outros registros comerciais
 
 1. Em **Administração Comercial**, use **Novo registro manual**.
-2. Em **Tipo de registro**, escolha Fornecedor, Pedido, Comissão, Meta ou Inadimplência.
+2. Em **Tipo de registro**, escolha **Cliente** para o cadastro principal. Use Fornecedor, Pedido, Comissão, Meta ou Inadimplência somente para os respectivos registros operacionais.
 3. Preencha **Nome ou referência**.
 4. Informe empresa, valor, status e observações.
 5. Use **Anexar original local** apenas se quiser guardar o documento junto desse cadastro.
 6. Clique em **Salvar registro**.
 7. Consulte o resultado em **Gestão Operacional**.
+
+Para preencher clientes a partir de uma planilha, use o fluxo da seção 1: a Íris reconhece as colunas, mostra uma prévia editável, marca duplicidades por CNPJ/CPF, e-mail ou nome/endereço/cidade e só salva depois da sua confirmação. O anexo manual não substitui a importação e não cria um cliente automaticamente.
 
 ## 4. Sincronizar depois de salvar
 
