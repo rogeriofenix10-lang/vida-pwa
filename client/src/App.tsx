@@ -55,6 +55,8 @@ function Router() {
         <Route path="/offline" component={OfflineWorkspace} />
         <Route path="/comercial" component={BusinessHub} />
         <Route path="/documentos" component={DocumentVault} />
+        <Route path="/arquivos" component={DocumentVault} />
+        <Route path="/arquivo-inteligente" component={DocumentVault} />
         <Route path="/financas" component={FinanceHub} />
         <Route path="/financas/" component={FinanceHub} />
         <Route path="/financeiro" component={FinanceHub} />
