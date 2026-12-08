@@ -168,6 +168,7 @@ export default function FinanceHub() {
   const categoryGroups = useMemo(() => groupExpenses(periodEntries), [periodEntries]);
   const invoiceDocuments = useMemo(() => holderDocuments.filter((doc) => typeof doc.statementTotal === "number" || Boolean(doc.statementDueAt) || Boolean(doc.institution) || Boolean(doc.brand)), [holderDocuments]);
   const periodInvoiceDocuments = useMemo(() => invoiceDocuments.filter((doc) => period === "all" ? true : period === "undated" ? !getDocumentMonth(doc) : getDocumentMonth(doc) === period), [invoiceDocuments, period]);
+  const pendingReviewCount = useMemo(() => holderDocuments.reduce((total, doc) => total + (doc.pendingReview?.money.length ?? 0), 0), [holderDocuments]);
   const filteredItems = useMemo(() => {
     const needle = searchText.trim().toLocaleLowerCase("pt-BR");
     return periodEntries.filter((item) => {
@@ -216,6 +217,7 @@ export default function FinanceHub() {
     setDraft({ type: entry.type, description: entry.description, amount: String(entry.amount).replace(".", ","), category: entry.category && categories.includes(entry.category) ? entry.category : "Outros", status: entry.status, referenceDate: entry.referenceDate ?? resolved.date ?? "", dueAt: entry.dueAt ?? "", holder: entry.holder, manualHolderOverride: entry.holderSource === "manual" || (entry.holder !== undefined && entry.holderSource === undefined) });
     document.getElementById("finance-entry-form")?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
+  const goToPendingReview = () => document.querySelector<HTMLElement>(".finance-document-history")?.scrollIntoView({ behavior: "smooth", block: "start" });
   const remove = async (id: string) => {
     const target = items.find((item) => item.id === id);
     if (!target || !window.confirm(`Excluir “${redactFinancialIdentifiers(target.description)}” deste dispositivo? Esta ação não pode ser desfeita.`)) return;
@@ -326,7 +328,13 @@ export default function FinanceHub() {
         await writeLocal("irisDocuments", nextDocuments);
         setItems(latestEntries);
         setDocuments(nextDocuments);
-        setMessage(`${parsed.length} candidato(s) extraído(s), soma de ${money(pendingReview.total)}. Ainda não foram incluídos nos totais. Confira a prévia e confirme para lançar.${warnings.length ? ` ${warnings.join(" ")}` : ""}`);
+        setPeriod("all");
+        setHolderFilter("combined");
+        setTypeFilter("all");
+        setStatusFilter("all");
+        setCategoryFilter("all");
+        setSearchText("");
+        setMessage(`${parsed.length} lançamento(s) separados para conferência, soma de ${money(pendingReview.total)}. Eles ainda não foram incluídos nos totais. Abra a conferência abaixo e confirme cada linha antes de lançar.${warnings.length ? ` ${warnings.join(" ")}` : ""}`);
       } else {
         const baseDocument: StoredFinanceDocument = {
           ...document,
@@ -415,6 +423,12 @@ export default function FinanceHub() {
       await writeLocalBatch({ irisDocuments: nextDocuments, irisFinances: nextEntries });
       setDocuments(nextDocuments);
       setItems(nextEntries);
+      setPeriod("all");
+      setHolderFilter("combined");
+      setTypeFilter("all");
+      setStatusFilter("all");
+      setCategoryFilter("all");
+      setSearchText("");
       setPendingLineDrafts((drafts) => { const next = { ...drafts }; delete next[documentId]; return next; });
       setMessage(`${review.money.length} lançamento(s) incluído(s) em Finanças após sua confirmação. Soma das linhas: ${money(finalDocument.total ?? 0)}. Confira a diferença exibida em relação ao total da fatura.`);
     } catch {
@@ -668,7 +682,7 @@ export default function FinanceHub() {
           <label><span>Vencimento (opcional)</span><input type="date" value={draft.dueAt} onChange={(event) => setDraft({ ...draft, dueAt: event.target.value })} /></label>
         </div>{editingInvoiceDocument && <label className="finance-holder-override"><input type="checkbox" checked={draft.manualHolderOverride} onChange={(event) => setDraft({ ...draft, manualHolderOverride: event.target.checked, holder: event.target.checked ? draft.holder : editingInvoiceDocument.holder })} /><span>Fixar titular desta despesa manualmente, inclusive como “Titular não definido”. Desmarque para seguir a fatura.</span></label>}<div className="finance-form-footer"><small>Novos lançamentos usam hoje como data de referência; altere se necessário. Vencimento é uma data separada.</small><Button type="submit"><Check size={15} /> {editingId ? "Salvar alterações" : "Salvar lançamento"}</Button></div>
       </form>
-      {message && <div className="finance-message" role="status" aria-live="polite">{message}</div>}
+      {message && <div className="finance-message" role="status" aria-live="polite">{message}{pendingReviewCount > 0 && <Button type="button" variant="outline" size="sm" onClick={goToPendingReview}>Abrir conferência ({pendingReviewCount})</Button>}</div>}
 
       <div className="finance-filter-panel" aria-label="Filtrar lançamentos">
         <label className="finance-search"><span>Buscar</span><span className="finance-search-input"><Search size={16} /><input value={searchText} onChange={(event) => setSearchText(event.target.value)} placeholder="Descrição, instituição, origem…" /></span></label>
@@ -708,7 +722,7 @@ export default function FinanceHub() {
       <p>PDF, JPG, PNG, CSV, TXT, JSON e XLSX até 50 MB por arquivo. A planilha é lida localmente e os lançamentos só entram nos totais após revisão e confirmação. A leitura processa até 100 páginas e até 16 milhões de pixels por página no OCR. A análise derivada omite números de conta e cartão, inclusive últimos dígitos.</p>
       <label className="finance-import-holder"><span>Titular (opcional)</span><select aria-label="Titular para nova fatura" value={importHolder ?? ""} onChange={(event) => setImportHolder(parseFinanceHolder(event.target.value))}><option value="">Identificar na fatura ou revisar depois</option><option value="rogerio">Rogério · escolha manual</option><option value="aline">Aline · escolha manual</option></select><small>Se não escolher, a Iris só atribui automaticamente quando encontrar um único nome correspondente em um campo Titular legível da fatura.</small></label>
       <div className="finance-import-actions"><label className="finance-import-button"><Upload size={17} /> Importar gastos<input type="file" hidden accept=".pdf,.jpg,.jpeg,.png,.csv,.txt,.json,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" disabled={busy} onChange={(event) => { const file = event.target.files?.[0]; if (file) void importFile(file); event.currentTarget.value = ""; }} /></label></div>
-      {message && <div className="finance-message" role="status" aria-live="polite">{message}</div>}
+      {message && <div className="finance-message" role="status" aria-live="polite">{message}{pendingReviewCount > 0 && <Button type="button" variant="outline" size="sm" onClick={goToPendingReview}>Abrir conferência ({pendingReviewCount})</Button>}</div>}
       <small className="finance-privacy-note">O documento original fica separado e local e pode conter dados pessoais. A análise e os relatórios não incluem números de conta/cartão. Os dados permanecem neste dispositivo; faça backup local antes de limpar o navegador.</small>
     </section>
 
