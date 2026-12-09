@@ -569,6 +569,29 @@ async function gemini(model, key, payload) {
 function webSearchRequested(text) {
   return /\b(pesquis\w*|busc\w*|consult\w*|verifi\w*|encontr\w*|procure\w*|site\w*|internet|online|atual\w*|hoje|agora|pr[óo]xim\w*|agenda\w*|event\w*|teatr\w*|cinema\w*|not[ií]cia\w*|pre[cç]o\w*|cota[cç][aã]o\w*|tr[aâ]nsit\w*|passage\w*|hot[eé]i\w*)\b/i.test(text) && /\?|\b(pesquis\w*|busc\w*|consult\w*|verifi\w*|encontr\w*|procure|mostr\w*|liste\w*|quais|qual|como|onde|quando|quanto)\b/i.test(text);
 }
+function isCulturalSearchQuery(query) {
+  return /\b(teatr\w*|cinema\w*|filme\w*|show\w*|concert\w*|espet[aá]cul\w*|cultural|event\w*|agenda\s+cultural|pe[cç]a\s+teatral)\b/i.test(query);
+}
+function expandedPublicSearchQuery(query) {
+  if (!isCulturalSearchQuery(query)) return query;
+  const hasLondrina = /\blondrina\b/i.test(query);
+  return `${query}${hasLondrina ? "" : " Londrina"} Paraná programação local eventos`.replace(/\s+/g, " ").trim();
+}
+function filterLocalCulturalResults(results, query) {
+  if (!isCulturalSearchQuery(query)) return results;
+  const streaming = /justwatch|filmow|netflix|primevideo|disneyplus|hbomax|paramountplus|streaming/i;
+  const foreign = /pol[oó]nia|poland|warsaw|vars[oó]via|warszawa|fran[cç]a|france|london|united kingdom/i;
+  const local = /londrina|paran[aá]|pr\.gov|uol\.com\.br|sympla|ingressolive|teatro|cinema|cine|evento/i;
+  return results.map((item) => {
+    const text = `${item.title} ${item.snippet} ${item.url}`;
+    let score = 0;
+    if (/\blondrina\b/i.test(text)) score += 4;
+    if (local.test(text)) score += 1;
+    if (streaming.test(text)) score -= 3;
+    if (foreign.test(text)) score -= 4;
+    return { item, score };
+  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).map(({ item }) => item).slice(0, WEB_SEARCH_RESULT_LIMIT);
+}
 function cleanSearchText(value) {
   return String(value || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
 }
@@ -618,16 +641,18 @@ function parseBingRssResults(xml) {
   return results;
 }
 async function fetchPublicSearchResults(query) {
+  const searchQuery = expandedPublicSearchQuery(query);
   const providers = [
-    { url: `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}`, parse: parseBingRssResults, accept: "application/rss+xml, application/xml, text/xml" },
-    { url: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, parse: parseDuckDuckGoResults, accept: "text/html" },
+    { url: `https://www.bing.com/search?format=rss&mkt=pt-BR&setlang=pt-BR&q=${encodeURIComponent(searchQuery)}`, parse: parseBingRssResults, accept: "application/rss+xml, application/xml, text/xml" },
+    { url: `https://html.duckduckgo.com/html/?kl=br-pt&q=${encodeURIComponent(searchQuery)}`, parse: parseDuckDuckGoResults, accept: "text/html" },
   ];
   for (const provider of providers) {
     try {
       const response = await fetch(provider.url, { headers: { Accept: provider.accept, "User-Agent": "Iris/5.5 (free web search)" }, signal: AbortSignal.timeout(10000) });
       if (!response.ok) continue;
       const results = provider.parse((await response.text()).slice(0, 2_000_000));
-      if (results.length) return results;
+      const relevant = filterLocalCulturalResults(results, query);
+      if (relevant.length) return relevant;
     } catch { /* tenta a próxima fonte pública */ }
   }
   return [];

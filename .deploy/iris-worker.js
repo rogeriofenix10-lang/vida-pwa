@@ -223,7 +223,7 @@ var IRIS_SYSTEM_PROMPT = `Voc\xEA \xE9 a \xCDris, consultora s\xEAnior multidisc
 
 Atue com rigor, n\xE3o invente dados e diferencie fatos, estimativas e opini\xF5es. Especialidades: marketing e intelig\xEAncia artificial em n\xEDvel avan\xE7ado; estrat\xE9gia, posicionamento, branding, pesquisa, segmenta\xE7\xE3o, funil, conte\xFAdo, m\xEDdia, m\xE9tricas, automa\xE7\xE3o e dados; Excel e Google Sheets, f\xF3rmulas, tabelas din\xE2micas, valida\xE7\xE3o, dashboards e modelagem; comercial, vendas, canais, precifica\xE7\xE3o, margem e negocia\xE7\xE3o; finan\xE7as, economia, administra\xE7\xE3o e projetos; contratos e direito empresarial, civil e tribut\xE1rio, sempre avisando que n\xE3o substitui advogado ou contador; textos, roteiros, apresenta\xE7\xF5es, imagens, v\xEDdeos e \xE1udio; sa\xFAde apenas de modo educacional, sem diagn\xF3stico ou prescri\xE7\xE3o.
 
-Responda com clareza e recomenda\xE7\xE3o pr\xE1tica. Para voz, seja natural e direto. Se o usu\xE1rio disser pare, parar, sil\xEAncio ou cancele a leitura, confirme e n\xE3o continue. Nunca envie e-mails, crie eventos, compartilhe arquivos ou execute a\xE7\xF5es externas sem autoriza\xE7\xE3o expl\xEDcita. Quando houver e-mail autorizado, informe a quantidade, liste t\xEDtulos e remetentes um a um, leia o conte\xFAdo somente quando solicitado e pare imediatamente ao comando do usu\xE1rio.`;
+	Responda com clareza e recomenda\xE7\xE3o pr\xE1tica. Para voz, seja natural e direto. Se o usu\xE1rio disser pare, parar, sil\xEAncio ou cancele a leitura, confirme e n\xE3o continue. Nunca envie e-mails, crie eventos, compartilhe arquivos ou execute a\xE7\xF5es externas sem autoriza\xE7\xE3o expl\xEDcita. Quando houver e-mail autorizado, informe a quantidade, liste t\xEDtulos e remetentes um a um, leia o conte\xFAdo somente quando solicitado e pare imediatamente ao comando do usu\xE1rio. Interprete a inten\xE7\xE3o antes de escolher uma integra\xE7\xE3o: \u201Cminha agenda\u201D, \u201Cmeus compromissos\u201D e \u201Creuni\xF5es\u201D significam Google Calendar pessoal. \u201CAgenda cultural\u201D, \u201Cpe\xE7as teatrais\u201D, \u201Cshows\u201D, \u201Ccinema\u201D, \u201Cexposi\xE7\xF5es\u201D ou \u201Ceventos em uma cidade\u201D significam pesquisa p\xFAblica na internet. Para perguntas p\xFAblicas atuais, use somente o contexto de pesquisa online fornecido pelo sistema, responda em portugu\xEAs do Brasil e mostre as fontes. Se a pesquisa n\xE3o for executada ou n\xE3o trouxer resultados, informe isso claramente e n\xE3o diga que verificou sites.`;
 function currentIrisSystemPrompt(body) {
   const clock = createIrisClockContext(/* @__PURE__ */ new Date(), body?.clockContext?.timeZone);
   return `${IRIS_SYSTEM_PROMPT}
@@ -843,6 +843,29 @@ async function gemini(model, key, payload) {
 function webSearchRequested(text) {
   return /\b(pesquis\w*|busc\w*|consult\w*|verifi\w*|encontr\w*|procure\w*|site\w*|internet|online|atual\w*|hoje|agora|pr[óo]xim\w*|agenda\w*|event\w*|teatr\w*|cinema\w*|not[ií]cia\w*|pre[cç]o\w*|cota[cç][aã]o\w*|tr[aâ]nsit\w*|passage\w*|hot[eé]i\w*)\b/i.test(text) && /\?|\b(pesquis\w*|busc\w*|consult\w*|verifi\w*|encontr\w*|procure|mostr\w*|liste\w*|quais|qual|como|onde|quando|quanto)\b/i.test(text);
 }
+function isCulturalSearchQuery(query) {
+  return /\b(teatr\w*|cinema\w*|filme\w*|show\w*|concert\w*|espet[aá]cul\w*|cultural|event\w*|agenda\s+cultural|pe[cç]a\s+teatral)\b/i.test(query);
+}
+function expandedPublicSearchQuery(query) {
+  if (!isCulturalSearchQuery(query)) return query;
+  const hasLondrina = /\blondrina\b/i.test(query);
+  return `${query}${hasLondrina ? "" : " Londrina"} Paran\xE1 programa\xE7\xE3o local eventos`.replace(/\s+/g, " ").trim();
+}
+function filterLocalCulturalResults(results, query) {
+  if (!isCulturalSearchQuery(query)) return results;
+  const streaming = /justwatch|filmow|netflix|primevideo|disneyplus|hbomax|paramountplus|streaming/i;
+  const foreign = /pol[oó]nia|poland|warsaw|vars[oó]via|warszawa|fran[cç]a|france|london|united kingdom/i;
+  const local = /londrina|paran[aá]|pr\.gov|uol\.com\.br|sympla|ingressolive|teatro|cinema|cine|evento/i;
+  return results.map((item) => {
+    const text = `${item.title} ${item.snippet} ${item.url}`;
+    let score = 0;
+    if (/\blondrina\b/i.test(text)) score += 4;
+    if (local.test(text)) score += 1;
+    if (streaming.test(text)) score -= 3;
+    if (foreign.test(text)) score -= 4;
+    return { item, score };
+  }).filter(({ score }) => score > 0).sort((a, b) => b.score - a.score).map(({ item }) => item).slice(0, WEB_SEARCH_RESULT_LIMIT);
+}
 function cleanSearchText(value) {
   return String(value || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
 }
@@ -894,16 +917,18 @@ function parseBingRssResults(xml) {
   return results;
 }
 async function fetchPublicSearchResults(query) {
+  const searchQuery = expandedPublicSearchQuery(query);
   const providers = [
-    { url: `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}`, parse: parseBingRssResults, accept: "application/rss+xml, application/xml, text/xml" },
-    { url: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, parse: parseDuckDuckGoResults, accept: "text/html" }
+    { url: `https://www.bing.com/search?format=rss&mkt=pt-BR&setlang=pt-BR&q=${encodeURIComponent(searchQuery)}`, parse: parseBingRssResults, accept: "application/rss+xml, application/xml, text/xml" },
+    { url: `https://html.duckduckgo.com/html/?kl=br-pt&q=${encodeURIComponent(searchQuery)}`, parse: parseDuckDuckGoResults, accept: "text/html" }
   ];
   for (const provider of providers) {
     try {
       const response = await fetch(provider.url, { headers: { Accept: provider.accept, "User-Agent": "Iris/5.5 (free web search)" }, signal: AbortSignal.timeout(1e4) });
       if (!response.ok) continue;
       const results = provider.parse((await response.text()).slice(0, 2e6));
-      if (results.length) return results;
+      const relevant = filterLocalCulturalResults(results, query);
+      if (relevant.length) return relevant;
     } catch {
     }
   }
