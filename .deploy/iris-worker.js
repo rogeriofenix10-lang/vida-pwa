@@ -858,13 +858,15 @@ function publicSearchQueryVariants(query) {
   if (/cinema|filme|filmes|em\s+cartaz/i.test(query)) variants.push("programa\xE7\xE3o cinemas Londrina Paran\xE1 filmes em cartaz");
   if (/teatr|peça|espetáculo/i.test(query)) variants.push("teatro Londrina Paran\xE1 programa\xE7\xE3o pe\xE7as eventos");
   if (/event|cultural|agenda/i.test(query)) variants.push("agenda cultural Londrina Paran\xE1 pr\xF3ximos eventos");
+  if (/cinema|filme|filmes/i.test(query)) variants.push("site:ingresso.com Londrina cinema programa\xE7\xE3o", "site:catuailondrina.com.br cinema Londrina", "site:boulevardlondrinashopping.com.br cinema Londrina", "site:cinesystem.com.br Londrina cinema");
+  if (/teatr|peça|espetáculo|event|cultural/i.test(query)) variants.push("site:sympla.com.br Londrina teatro eventos", "site:sites.uel.br/teatroouroverde programa\xE7\xE3o Londrina", "site:visitelondrina.com.br teatro eventos");
   return [...new Set(variants)];
 }
 function filterLocalCulturalResults(results, query) {
   if (!isCulturalSearchQuery(query)) return results;
   const streaming = /justwatch|filmow|netflix|primevideo|disneyplus|hbomax|paramountplus|streaming/i;
   const foreign = /pol[oó]nia|poland|warsaw|vars[oó]via|warszawa|fran[cç]a|france|london|united kingdom/i;
-  const local = /londrina|paran[aá]|pr\.gov|uol\.com\.br|sympla|ingressolive|teatro|cinema|cine|evento/i;
+  const local = /londrina|paran[aá]|pr\.gov|uol\.com\.br|ingresso\.com|catuai|boulevardlondrinashopping|cinesystem|sympla|uel\.br|visitelondrina|teatro|cinema|cine|evento/i;
   return results.map((item) => {
     const text = `${item.title} ${item.snippet} ${item.url}`;
     let score = 0;
@@ -957,7 +959,7 @@ async function runFreeWebSearch(query, env, subject) {
   const normalized2 = cleanSearchText(query);
   if (normalized2.length < 3) return { ok: false, error: "A pergunta para pesquisa \xE9 muito curta." };
   if (!env.IRIS_DB || typeof env.IRIS_DB.prepare !== "function") return { ok: false, error: "Pesquisa online bloqueada: o cache e o controle de quota D1 n\xE3o est\xE3o dispon\xEDveis." };
-  const hash = await searchHash(normalized2.toLowerCase());
+  const hash = await searchHash(`cultural-search-v3:${normalized2.toLowerCase()}`);
   const now = Math.floor(Date.now() / 1e3);
   const dates = searchDateParts();
   try {
