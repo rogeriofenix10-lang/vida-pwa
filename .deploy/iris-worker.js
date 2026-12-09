@@ -911,6 +911,20 @@ async function enrichCulturalResults(results, query) {
   }
   return enriched;
 }
+function officialCulturalFallbackSources(query) {
+  const sources = [];
+  if (/cinema|filme|filmes/i.test(query)) sources.push(
+    { title: "Filmes em cartaz em Londrina \u2014 Ingresso.com", url: "https://www.ingresso.com/filmes/em-cartaz?city=londrina", snippet: "P\xE1gina p\xFAblica de programa\xE7\xE3o e sess\xF5es de cinemas em Londrina." },
+    { title: "Cinema Catua\xED Londrina", url: "https://catuailondrina.com.br/lazer/cinema/", snippet: "P\xE1gina p\xFAblica do cinema do Catua\xED Londrina." },
+    { title: "Cinema Boulevard Londrina", url: "https://www.boulevardlondrinashopping.com.br/cinema", snippet: "P\xE1gina p\xFAblica de cinema e sess\xF5es do Boulevard Londrina." },
+    { title: "Cinesystem Londrina Norte Shopping", url: "https://www.cinesystem.com.br/cinemas/londrina-norte-shopping/1040", snippet: "P\xE1gina p\xFAblica de programa\xE7\xE3o do Cinesystem Londrina Norte Shopping." }
+  );
+  if (/teatr|peça|espetáculo|event|cultural/i.test(query)) sources.push(
+    { title: "Teatro em Londrina \u2014 Sympla", url: "https://www.sympla.com.br/eventos/londrina-pr/teatro-espetaculo", snippet: "P\xE1gina p\xFAblica de eventos e pe\xE7as teatrais em Londrina." },
+    { title: "Programa\xE7\xE3o do Cine Teatro Ouro Verde", url: "https://sites.uel.br/teatroouroverde/categoria/programacao/", snippet: "P\xE1gina p\xFAblica de programa\xE7\xE3o do Cine Teatro Universit\xE1rio Ouro Verde." }
+  );
+  return sources;
+}
 function cleanSearchText(value) {
   return String(value || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
 }
@@ -986,14 +1000,16 @@ async function fetchPublicSearchResults(query) {
       }
     }
   }
-  return await enrichCulturalResults(collected, query);
+  const fallback = officialCulturalFallbackSources(query);
+  const combined = [...collected, ...fallback.filter((item) => !collected.some((existing) => existing.url.toLowerCase() === item.url.toLowerCase()))].slice(0, WEB_SEARCH_RESULT_LIMIT);
+  return await enrichCulturalResults(combined, query);
 }
 async function runFreeWebSearch(query, env, subject) {
   const uid = userId(subject);
   const normalized2 = cleanSearchText(query);
   if (normalized2.length < 3) return { ok: false, error: "A pergunta para pesquisa \xE9 muito curta." };
   if (!env.IRIS_DB || typeof env.IRIS_DB.prepare !== "function") return { ok: false, error: "Pesquisa online bloqueada: o cache e o controle de quota D1 n\xE3o est\xE3o dispon\xEDveis." };
-  const hash = await searchHash(`cultural-search-v3:${normalized2.toLowerCase()}`);
+  const hash = await searchHash(`cultural-search-v4:${normalized2.toLowerCase()}`);
   const now = Math.floor(Date.now() / 1e3);
   const dates = searchDateParts();
   try {
