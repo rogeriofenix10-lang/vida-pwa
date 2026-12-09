@@ -1338,7 +1338,11 @@ async function handle(req, env) {
   const finalSystemPrompt = webSearch
     ? `${systemPrompt}\n\nQuando a pergunta pedir informação atual, use somente o contexto de pesquisa pública abaixo. Não invente resultados. Se os resultados não responderem, diga isso claramente. Mantenha as URLs apenas como referências [n].\n\n${webSearchContext(webSearch)}`
     : systemPrompt;
-  const result = await gemini(model, env.GEMINI_API_KEY, { system_instruction: { parts: [{ text: finalSystemPrompt }] }, contents });
+  const culturalRules = isCulturalSearchQuery(currentMessage)
+    ? "\n\nREGRAS ESPECÍFICAS DE AGENDA CULTURAL: liste um cinema, filme, peça ou evento somente se a fonte trouxer data, horário, sessão ou período claramente identificável. Não transforme a existência de um teatro, shopping ou plataforma em programação atual. Não cite nomes de plataformas ou locais que não apareçam nas fontes. Se não houver datas e horários nas fontes, diga isso em uma frase e liste os links oficiais recebidos para consulta manual."
+    : "";
+  const promptForGemini = `${finalSystemPrompt}${culturalRules}`;
+  const result = await gemini(model, env.GEMINI_API_KEY, { system_instruction: { parts: [{ text: promptForGemini }] }, contents });
   if (result?.r?.ok) return json({
     text: result.d?.candidates?.[0]?.content?.parts?.map(x => x.text || "").join("").trim() || "Sem resposta gerada.",
     model,

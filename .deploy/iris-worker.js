@@ -1738,7 +1738,9 @@ async function handle(req, env) {
 Quando a pergunta pedir informa\xE7\xE3o atual, use somente o contexto de pesquisa p\xFAblica abaixo. N\xE3o invente resultados. Se os resultados n\xE3o responderem, diga isso claramente. Mantenha as URLs apenas como refer\xEAncias [n].
 
 ${webSearchContext(webSearch)}` : systemPrompt;
-  const result = await gemini(model, env.GEMINI_API_KEY, { system_instruction: { parts: [{ text: finalSystemPrompt }] }, contents });
+  const culturalRules = isCulturalSearchQuery(currentMessage) ? "\n\nREGRAS ESPEC\xCDFICAS DE AGENDA CULTURAL: liste um cinema, filme, pe\xE7a ou evento somente se a fonte trouxer data, hor\xE1rio, sess\xE3o ou per\xEDodo claramente identific\xE1vel. N\xE3o transforme a exist\xEAncia de um teatro, shopping ou plataforma em programa\xE7\xE3o atual. N\xE3o cite nomes de plataformas ou locais que n\xE3o apare\xE7am nas fontes. Se n\xE3o houver datas e hor\xE1rios nas fontes, diga isso em uma frase e liste os links oficiais recebidos para consulta manual." : "";
+  const promptForGemini = `${finalSystemPrompt}${culturalRules}`;
+  const result = await gemini(model, env.GEMINI_API_KEY, { system_instruction: { parts: [{ text: promptForGemini }] }, contents });
   if (result?.r?.ok) return json({
     text: result.d?.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("").trim() || "Sem resposta gerada.",
     model,
