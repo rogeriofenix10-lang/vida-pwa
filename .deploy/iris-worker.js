@@ -851,6 +851,15 @@ function expandedPublicSearchQuery(query) {
   const hasLondrina = /\blondrina\b/i.test(query);
   return `${query}${hasLondrina ? "" : " Londrina"} Paran\xE1 programa\xE7\xE3o local eventos`.replace(/\s+/g, " ").trim();
 }
+function publicSearchQueryVariants(query) {
+  if (!isCulturalSearchQuery(query)) return [query];
+  const base = expandedPublicSearchQuery(query);
+  const variants = [base];
+  if (/cinema|filme|filmes|em\s+cartaz/i.test(query)) variants.push("programa\xE7\xE3o cinemas Londrina Paran\xE1 filmes em cartaz");
+  if (/teatr|peça|espetáculo/i.test(query)) variants.push("teatro Londrina Paran\xE1 programa\xE7\xE3o pe\xE7as eventos");
+  if (/event|cultural|agenda/i.test(query)) variants.push("agenda cultural Londrina Paran\xE1 pr\xF3ximos eventos");
+  return [...new Set(variants)];
+}
 function filterLocalCulturalResults(results, query) {
   if (!isCulturalSearchQuery(query)) return results;
   const streaming = /justwatch|filmow|netflix|primevideo|disneyplus|hbomax|paramountplus|streaming/i;
@@ -917,22 +926,31 @@ function parseBingRssResults(xml) {
   return results;
 }
 async function fetchPublicSearchResults(query) {
-  const searchQuery = expandedPublicSearchQuery(query);
-  const providers = [
-    { url: `https://www.bing.com/search?format=rss&mkt=pt-BR&setlang=pt-BR&q=${encodeURIComponent(searchQuery)}`, parse: parseBingRssResults, accept: "application/rss+xml, application/xml, text/xml" },
-    { url: `https://html.duckduckgo.com/html/?kl=br-pt&q=${encodeURIComponent(searchQuery)}`, parse: parseDuckDuckGoResults, accept: "text/html" }
-  ];
-  for (const provider of providers) {
-    try {
-      const response = await fetch(provider.url, { headers: { Accept: provider.accept, "User-Agent": "Iris/5.5 (free web search)" }, signal: AbortSignal.timeout(1e4) });
-      if (!response.ok) continue;
-      const results = provider.parse((await response.text()).slice(0, 2e6));
-      const relevant = filterLocalCulturalResults(results, query);
-      if (relevant.length) return relevant;
-    } catch {
+  const collected = [];
+  const seen = /* @__PURE__ */ new Set();
+  for (const searchQuery of publicSearchQueryVariants(query)) {
+    const providers = [
+      { url: `https://www.bing.com/search?format=rss&mkt=pt-BR&setlang=pt-BR&q=${encodeURIComponent(searchQuery)}`, parse: parseBingRssResults, accept: "application/rss+xml, application/xml, text/xml" },
+      { url: `https://html.duckduckgo.com/html/?kl=br-pt&q=${encodeURIComponent(searchQuery)}`, parse: parseDuckDuckGoResults, accept: "text/html" }
+    ];
+    for (const provider of providers) {
+      try {
+        const response = await fetch(provider.url, { headers: { Accept: provider.accept, "User-Agent": "Iris/5.5 (free web search)" }, signal: AbortSignal.timeout(1e4) });
+        if (!response.ok) continue;
+        const results = filterLocalCulturalResults(provider.parse((await response.text()).slice(0, 2e6)), query);
+        for (const item of results) {
+          const key = item.url.toLowerCase();
+          if (!seen.has(key)) {
+            seen.add(key);
+            collected.push(item);
+          }
+          if (collected.length >= WEB_SEARCH_RESULT_LIMIT) return collected;
+        }
+      } catch {
+      }
     }
   }
-  return [];
+  return collected;
 }
 async function runFreeWebSearch(query, env, subject) {
   const uid = userId(subject);
@@ -966,7 +984,7 @@ async function runFreeWebSearch(query, env, subject) {
 }
 function webSearchContext(search) {
   if (!search?.ok) return `A pesquisa online n\xE3o foi executada. Motivo: ${search?.error || "indispon\xEDvel"}`;
-  if (!search.results?.length) return `A pesquisa online foi executada, mas n\xE3o encontrou resultados p\xFAblicos para \u201C${search.query}\u201D.`;
+  if (!search.results?.length) return `A pesquisa online foi executada, mas n\xE3o encontrou resultados p\xFAblicos relevantes para \u201C${search.query}\u201D. N\xE3o cite nomes de locais, cinemas, teatros ou eventos que n\xE3o estejam em uma fonte recebida.`;
   return `Resultados p\xFAblicos atuais da pesquisa \u201C${search.query}\u201D (use somente estes dados; cite as fontes como [1], [2] etc.):
 ${search.results.map((item, index) => `[${index + 1}] ${item.title}
 URL: ${item.url}
