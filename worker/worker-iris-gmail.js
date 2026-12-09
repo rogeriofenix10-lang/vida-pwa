@@ -708,7 +708,7 @@ async function fetchPublicSearchResults(query) {
     }
   }
   const fallback = officialCulturalFallbackSources(query);
-  const combined = [...collected, ...fallback.filter(item => !collected.some(existing => existing.url.toLowerCase() === item.url.toLowerCase()))].slice(0, WEB_SEARCH_RESULT_LIMIT);
+  const combined = [...fallback, ...collected.filter(item => !fallback.some(source => source.url.toLowerCase() === item.url.toLowerCase()))].slice(0, WEB_SEARCH_RESULT_LIMIT);
   return await enrichCulturalResults(combined, query);
 }
 async function runFreeWebSearch(query, env, subject) {
