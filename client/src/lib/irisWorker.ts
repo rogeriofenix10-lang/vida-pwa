@@ -73,6 +73,9 @@ type WorkerResponse = {
   error?: string;
   details?: string;
   model?: string;
+  sources?: Array<{ title: string; url: string; snippet?: string; fetchedAt?: string }>;
+  searchBlocked?: boolean;
+  searchError?: string;
 };
 
 type AuthDeviceResponse = {

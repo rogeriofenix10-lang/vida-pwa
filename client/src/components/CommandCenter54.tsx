@@ -53,6 +53,7 @@ import {
   calendarRange,
   formatCalendarDateTimeInputValue as calendarDateTimeInputValue,
   formatCalendarEventPeriod,
+  isPublicCulturalSearchQuestion,
   parseAgendaQuestion,
   type GoogleCalendarInfo,
 } from "@/lib/calendar";
@@ -149,6 +150,7 @@ type ChatMessage = {
   role: "assistant" | "user";
   text: string;
   attachments?: Array<{ name: string; type: string }>;
+  sources?: Array<{ title: string; url: string; snippet?: string; fetchedAt?: string }>;
   oauthAction?: "gmail" | "drive" | "calendar";
   agendaAction?: boolean;
 };
@@ -1281,7 +1283,7 @@ export default function CommandCenter54() {
 
       const result = await askIrisWorker(text);
       const reply = result.text || "Não recebi uma resposta do Worker.";
-      setChat((current) => [...current, { role: "assistant", text: reply }]);
+      setChat((current) => [...current, { role: "assistant", text: reply, sources: result.sources }]);
       if (isExplicitCorrection(text)) setPendingMemoryCorrection(true);
       if (voiceEnabled) voice.speak(reply);
       setIrisState("completed");
@@ -1436,13 +1438,14 @@ export default function CommandCenter54() {
       setIrisState("idle");
       return;
     }
-    const agendaQuestion = selectedAttachments.length === 0 ? parseAgendaQuestion(text) : null;
+    const publicSearchQuestion = selectedAttachments.length === 0 && isPublicCulturalSearchQuestion(text);
+    const agendaQuestion = selectedAttachments.length === 0 && !publicSearchQuestion ? parseAgendaQuestion(text) : null;
     if (agendaQuestion) {
       await queryAgendaQuestion(agendaQuestion);
       return;
     }
 
-    if (selectedAttachments.length === 0 && /\b(agenda|calendario|calendar|compromissos?|eventos?|reunioes?)\b/.test(text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase())) {
+    if (!publicSearchQuestion && selectedAttachments.length === 0 && /\b(agenda|calendario|calendar|compromissos?|eventos?|reunioes?)\b/.test(text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase())) {
       const reply = "Para consultar compromissos reais, informe hoje, amanhã, semana, mês ou um intervalo válido, por exemplo: agenda de 12/11/2026 a 15/11/2026. Para criar, editar ou excluir eventos, abra Agenda e confirme a ação no formulário. Nenhum evento ou tarefa foi alterado por esta pergunta.";
       setChat((current) => [...current, { role: "assistant", text: reply, agendaAction: true }]);
       return;
@@ -2020,7 +2023,19 @@ export default function CommandCenter54() {
                           (profile.data?.name || "R").slice(0, 1)
                         )}
                       </div>
-                      <div className="iris54-chat-text">{message.text}</div>
+                      <div className="iris54-chat-text">
+                        <div>{message.text}</div>
+                        {message.role === "assistant" && message.sources?.length ? (
+                          <div className="iris54-chat-sources" aria-label="Fontes consultadas">
+                            <strong>Fontes consultadas</strong>
+                            {message.sources.slice(0, 8).map((source, sourceIndex) => (
+                              <a key={`${source.url}-${sourceIndex}`} href={source.url} target="_blank" rel="noreferrer noopener">
+                                {sourceIndex + 1}. {source.title}
+                              </a>
+                            ))}
+                          </div>
+                        ) : null}
+                      </div>
                       {message.role === "assistant" && message.oauthAction && (
                         <Button
                           type="button"

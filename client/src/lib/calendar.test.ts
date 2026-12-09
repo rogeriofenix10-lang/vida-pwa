@@ -14,6 +14,7 @@ import {
   formatCalendarEventPeriod,
   formatCalendarDateTimeInputValue,
   getCalendarGridDates,
+  isPublicCulturalSearchQuestion,
   parseAgendaQuestion,
 } from "./calendar";
 
@@ -50,6 +51,13 @@ describe("calendar period and event helpers", () => {
     expect(calendarDateKey(month!.range.start)).toBe("2026-11-01");
     expect(parseAgendaQuestion("Crie uma reunião amanhã", now)).toBeNull();
     expect(parseAgendaQuestion("Como organizar meus documentos?", now)).toBeNull();
+  });
+
+  it("separates cultural web research from the user's personal calendar", () => {
+    expect(isPublicCulturalSearchQuestion("Verifique quais são as próximas agendas culturais na cidade de Londrina")).toBe(true);
+    expect(isPublicCulturalSearchQuestion("Quais são os próximos eventos culturais em Londrina?")).toBe(true);
+    expect(isPublicCulturalSearchQuestion("Quais são meus próximos compromissos na agenda?")).toBe(false);
+    expect(isPublicCulturalSearchQuestion("Tem evento amanhã na minha agenda?")).toBe(false);
   });
 
   it("parses inclusive explicit date intervals and rejects invalid or reversed ranges", () => {

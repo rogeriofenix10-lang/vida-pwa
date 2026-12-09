@@ -11,6 +11,10 @@ const SESSION_TTL_SECONDS = 6 * 60 * 60;
 const DEVICE_SESSION_TTL_SECONDS = 90 * 24 * 60 * 60;
 const OAUTH_STATE_TTL_SECONDS = 10 * 60;
 const CALENDAR_APPROVAL_TTL_SECONDS = 5 * 60;
+const WEB_SEARCH_CACHE_TTL_SECONDS = 15 * 60;
+const WEB_SEARCH_DAILY_LIMIT = 20;
+const WEB_SEARCH_MONTHLY_LIMIT = 200;
+const WEB_SEARCH_RESULT_LIMIT = 8;
 const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive";
 const CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar";
@@ -21,7 +25,7 @@ const IRIS_SYSTEM_PROMPT = `Você é a Íris, consultora sênior multidisciplina
 
 Atue com rigor, não invente dados e diferencie fatos, estimativas e opiniões. Especialidades: marketing e inteligência artificial em nível avançado; estratégia, posicionamento, branding, pesquisa, segmentação, funil, conteúdo, mídia, métricas, automação e dados; Excel e Google Sheets, fórmulas, tabelas dinâmicas, validação, dashboards e modelagem; comercial, vendas, canais, precificação, margem e negociação; finanças, economia, administração e projetos; contratos e direito empresarial, civil e tributário, sempre avisando que não substitui advogado ou contador; textos, roteiros, apresentações, imagens, vídeos e áudio; saúde apenas de modo educacional, sem diagnóstico ou prescrição.
 
-Responda com clareza e recomendação prática. Para voz, seja natural e direto. Se o usuário disser pare, parar, silêncio ou cancele a leitura, confirme e não continue. Nunca envie e-mails, crie eventos, compartilhe arquivos ou execute ações externas sem autorização explícita. Quando houver e-mail autorizado, informe a quantidade, liste títulos e remetentes um a um, leia o conteúdo somente quando solicitado e pare imediatamente ao comando do usuário.`;
+	Responda com clareza e recomendação prática. Para voz, seja natural e direto. Se o usuário disser pare, parar, silêncio ou cancele a leitura, confirme e não continue. Nunca envie e-mails, crie eventos, compartilhe arquivos ou execute ações externas sem autorização explícita. Quando houver e-mail autorizado, informe a quantidade, liste títulos e remetentes um a um, leia o conteúdo somente quando solicitado e pare imediatamente ao comando do usuário. Interprete a intenção antes de escolher uma integração: “minha agenda”, “meus compromissos” e “reuniões” significam Google Calendar pessoal. “Agenda cultural”, “peças teatrais”, “shows”, “cinema”, “exposições” ou “eventos em uma cidade” significam pesquisa pública na internet. Para perguntas públicas atuais, use somente o contexto de pesquisa online fornecido pelo sistema, responda em português do Brasil e mostre as fontes. Se a pesquisa não for executada ou não trouxer resultados, informe isso claramente e não diga que verificou sites.`;
 
 function currentIrisSystemPrompt(body) {
   const clock = createIrisClockContext(new Date(), body?.clockContext?.timeZone);
@@ -561,6 +565,107 @@ async function gemini(model, key, payload) {
     } catch (e) { last = { e }; if (i < 2) await sleep(1000 * 2 ** i); }
   }
   return last;
+}
+function webSearchRequested(text) {
+  return /\b(pesquis\w*|busc\w*|consult\w*|verifi\w*|encontr\w*|procure\w*|site\w*|internet|online|atual\w*|hoje|agora|pr[óo]xim\w*|agenda\w*|event\w*|teatr\w*|cinema\w*|not[ií]cia\w*|pre[cç]o\w*|cota[cç][aã]o\w*|tr[aâ]nsit\w*|passage\w*|hot[eé]i\w*)\b/i.test(text) && /\?|\b(pesquis\w*|busc\w*|consult\w*|verifi\w*|encontr\w*|procure|mostr\w*|liste\w*|quais|qual|como|onde|quando|quanto)\b/i.test(text);
+}
+function cleanSearchText(value) {
+  return String(value || "").replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 240);
+}
+function searchDateParts(now = new Date()) {
+  return { day: now.toISOString().slice(0, 10), month: now.toISOString().slice(0, 7) };
+}
+async function searchHash(query) {
+  return b64(new Uint8Array(await crypto.subtle.digest("SHA-256", encoder.encode(query))));
+}
+function decodeSearchUrl(value) {
+  try {
+    const raw = value.startsWith("//") ? `https:${value}` : value;
+    const parsed = new URL(raw, "https://html.duckduckgo.com");
+    const redirected = parsed.searchParams.get("uddg");
+    const url = redirected ? decodeURIComponent(redirected) : parsed.href;
+    const checked = new URL(url);
+    return checked.protocol === "http:" || checked.protocol === "https:" ? checked.href : null;
+  } catch { return null; }
+}
+function parseDuckDuckGoResults(html) {
+  const results = [];
+  const pattern = /<a[^>]+class=["'][^"']*result__a[^"']*["'][^>]+href=["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>[\s\S]*?<a[^>]+class=["'][^"']*result__snippet[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+  const strip = (value) => value.replace(/<[^>]*>/g, " ").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+  let match;
+  while ((match = pattern.exec(html)) && results.length < WEB_SEARCH_RESULT_LIMIT) {
+    const url = decodeSearchUrl(match[1]);
+    const title = strip(match[2]).slice(0, 180);
+    const snippet = strip(match[3]).slice(0, 360);
+    if (url && title) results.push({ title, url, snippet });
+  }
+  return results;
+}
+function decodeHtml(value) {
+  return String(value).replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, "$1").replace(/&amp;/g, "&").replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/\s+/g, " ").trim();
+}
+function parseBingRssResults(xml) {
+  const results = [];
+  const itemPattern = /<item>([\s\S]*?)<\/item>/gi;
+  const field = (item, name) => item.match(new RegExp(`<${name}>([\\s\\S]*?)<\\/${name}>`, "i"))?.[1] || "";
+  let match;
+  while ((match = itemPattern.exec(xml)) && results.length < WEB_SEARCH_RESULT_LIMIT) {
+    const url = decodeSearchUrl(decodeHtml(field(match[1], "link")));
+    const title = decodeHtml(field(match[1], "title")).slice(0, 180);
+    const snippet = decodeHtml(field(match[1], "description")).slice(0, 360);
+    if (url && title) results.push({ title, url, snippet });
+  }
+  return results;
+}
+async function fetchPublicSearchResults(query) {
+  const providers = [
+    { url: `https://www.bing.com/search?format=rss&q=${encodeURIComponent(query)}`, parse: parseBingRssResults, accept: "application/rss+xml, application/xml, text/xml" },
+    { url: `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`, parse: parseDuckDuckGoResults, accept: "text/html" },
+  ];
+  for (const provider of providers) {
+    try {
+      const response = await fetch(provider.url, { headers: { Accept: provider.accept, "User-Agent": "Iris/5.5 (free web search)" }, signal: AbortSignal.timeout(10000) });
+      if (!response.ok) continue;
+      const results = provider.parse((await response.text()).slice(0, 2_000_000));
+      if (results.length) return results;
+    } catch { /* tenta a próxima fonte pública */ }
+  }
+  return [];
+}
+async function runFreeWebSearch(query, env, subject) {
+  const uid = userId(subject);
+  const normalized = cleanSearchText(query);
+  if (normalized.length < 3) return { ok: false, error: "A pergunta para pesquisa é muito curta." };
+  if (!env.IRIS_DB || typeof env.IRIS_DB.prepare !== "function") return { ok: false, error: "Pesquisa online bloqueada: o cache e o controle de quota D1 não estão disponíveis." };
+  const hash = await searchHash(normalized.toLowerCase());
+  const now = Math.floor(Date.now() / 1000);
+  const dates = searchDateParts();
+  try {
+    const cached = await env.IRIS_DB.prepare("SELECT results_json,expires_at FROM iris_web_search_cache WHERE query_hash=?").bind(hash).first();
+    if (cached && Number(cached.expires_at) > now) {
+      await env.IRIS_DB.prepare("UPDATE iris_web_search_cache SET hit_count=hit_count+1 WHERE query_hash=?").bind(hash).run();
+      return { ok: true, query: normalized, results: JSON.parse(String(cached.results_json || "[]")), cached: true, dailyLimit: WEB_SEARCH_DAILY_LIMIT, monthlyLimit: WEB_SEARCH_MONTHLY_LIMIT };
+    }
+    await env.IRIS_DB.prepare("INSERT OR IGNORE INTO iris_web_search_usage(user_id,day,month,searches,updated_at) VALUES(?,?,?,?,?)").bind(uid, dates.day, dates.month, 0, now).run();
+    const daily = await env.IRIS_DB.prepare("SELECT searches FROM iris_web_search_usage WHERE user_id=? AND day=?").bind(uid, dates.day).first();
+    const monthly = await env.IRIS_DB.prepare("SELECT COALESCE(SUM(searches),0) AS searches FROM iris_web_search_usage WHERE user_id=? AND month=?").bind(uid, dates.month).first();
+    const dailyCount = Number(daily?.searches || 0), monthlyCount = Number(monthly?.searches || 0);
+    if (dailyCount >= WEB_SEARCH_DAILY_LIMIT || monthlyCount >= WEB_SEARCH_MONTHLY_LIMIT) {
+      return { ok: false, blocked: true, error: "Pesquisa online bloqueada preventivamente: limite gratuito próprio atingido.", daily: dailyCount, monthly: monthlyCount, dailyLimit: WEB_SEARCH_DAILY_LIMIT, monthlyLimit: WEB_SEARCH_MONTHLY_LIMIT };
+    }
+    const reservation = await env.IRIS_DB.prepare("UPDATE iris_web_search_usage SET searches=searches+1,updated_at=? WHERE user_id=? AND day=? AND searches<? AND (SELECT COALESCE(SUM(searches),0) FROM iris_web_search_usage WHERE user_id=? AND month=?)<?").bind(now, uid, dates.day, WEB_SEARCH_DAILY_LIMIT, uid, dates.month, WEB_SEARCH_MONTHLY_LIMIT).run();
+    if (d1Changes(reservation) !== 1) return { ok: false, blocked: true, error: "Pesquisa online bloqueada preventivamente: não foi possível reservar a quota." };
+    const results = await fetchPublicSearchResults(normalized);
+    await env.IRIS_DB.prepare("INSERT OR REPLACE INTO iris_web_search_cache(query_hash,query,results_json,created_at,expires_at,hit_count) VALUES(?,?,?,?,?,0)").bind(hash, normalized, JSON.stringify(results), now, now + WEB_SEARCH_CACHE_TTL_SECONDS).run();
+    return { ok: true, query: normalized, results, cached: false, daily: dailyCount + 1, monthly: monthlyCount + 1, dailyLimit: WEB_SEARCH_DAILY_LIMIT, monthlyLimit: WEB_SEARCH_MONTHLY_LIMIT };
+  } catch {
+    return { ok: false, error: "Pesquisa online indisponível; nenhum serviço pago foi acionado." };
+  }
+}
+function webSearchContext(search) {
+  if (!search?.ok) return `A pesquisa online não foi executada. Motivo: ${search?.error || "indisponível"}`;
+  if (!search.results?.length) return `A pesquisa online foi executada, mas não encontrou resultados públicos para “${search.query}”.`;
+  return `Resultados públicos atuais da pesquisa “${search.query}” (use somente estes dados; cite as fontes como [1], [2] etc.):\n${search.results.map((item, index) => `[${index + 1}] ${item.title}\nURL: ${item.url}\nResumo: ${item.snippet}`).join("\n\n")}`;
 }
 async function advancedGemini(body, env, origin) {
   const mode = String(body?.mode || "");
@@ -1145,13 +1250,23 @@ async function handle(req, env) {
   const previousAssistantReply = [...contents].reverse().find(item => item.role === "model")?.parts?.map(part => part.text || "").join("\n");
   const temporalReply = answerIrisTemporalQuestion(currentMessage, createIrisClockContext(new Date(), body?.clockContext?.timeZone), previousAssistantReply);
   if (temporalReply) return json({ text: temporalReply, model: "verified-calendar" }, 200, origin, allowed);
+  const webSearch = webSearchRequested(currentMessage) ? await runFreeWebSearch(currentMessage, env, subject) : null;
   if (!env.GEMINI_API_KEY) return json({ error: "Chave da API do Gemini não configurada." }, 500, origin, allowed);
   const model = env.GEMINI_MODEL || DEFAULT_MODEL;
   let systemPrompt;
   try { systemPrompt = await systemPromptWithApprovedMemories(body, env, subject); }
   catch { return json({ error: "Não foi possível consultar as memórias autorizadas. A mensagem não foi enviada ao provedor de IA." }, 503, origin, allowed); }
-  const result = await gemini(model, env.GEMINI_API_KEY, { system_instruction: { parts: [{ text: systemPrompt }] }, contents });
-  if (result?.r?.ok) return json({ text: result.d?.candidates?.[0]?.content?.parts?.map(x => x.text || "").join("").trim() || "Sem resposta gerada.", model }, 200, origin, allowed);
+  const finalSystemPrompt = webSearch
+    ? `${systemPrompt}\n\nQuando a pergunta pedir informação atual, use somente o contexto de pesquisa pública abaixo. Não invente resultados. Se os resultados não responderem, diga isso claramente. Mantenha as URLs apenas como referências [n].\n\n${webSearchContext(webSearch)}`
+    : systemPrompt;
+  const result = await gemini(model, env.GEMINI_API_KEY, { system_instruction: { parts: [{ text: finalSystemPrompt }] }, contents });
+  if (result?.r?.ok) return json({
+    text: result.d?.candidates?.[0]?.content?.parts?.map(x => x.text || "").join("").trim() || "Sem resposta gerada.",
+    model,
+    ...(webSearch?.ok ? { sources: webSearch.results.map(item => ({ title: item.title, url: item.url, snippet: item.snippet, fetchedAt: new Date().toISOString() })) } : {}),
+    ...(webSearch?.blocked ? { searchBlocked: true, searchError: webSearch.error } : {}),
+  }, 200, origin, allowed);
   return json({ error: "Gemini HTTP " + (result?.r?.status || 503) + ".", details: result?.d?.error?.message || "Falha temporária após novas tentativas." }, result?.r?.status || 503, origin, allowed);
 }
+export { webSearchRequested, cleanSearchText, decodeSearchUrl, parseDuckDuckGoResults, parseBingRssResults, runFreeWebSearch };
 export default { fetch: (req, env) => handle(req, env) };

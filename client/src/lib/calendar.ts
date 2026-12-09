@@ -113,6 +113,14 @@ export type AgendaQuestion = {
   label: string;
 };
 
+export function isPublicCulturalSearchQuestion(text: string): boolean {
+  const normalized = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim();
+  const publicTopic = /\b(agendas? culturais?|eventos? culturais?|programacao cultural|shows?|teatro|cinema|exposicoes?|museus?|concertos?|festivais?|passeios?|o que fazer)\b/.test(normalized);
+  const placeOrTime = /\b(em|na|no|de|da|do|para|proxim|hoje|amanha|este mes|neste mes|nesta semana)\b/.test(normalized);
+  const personalCalendar = /\b(minha|meus?|meu|tenho|compromissos?|reunioes?|agenda pessoal|google calendar)\b/.test(normalized);
+  return publicTopic && placeOrTime && !personalCalendar;
+}
+
 function parseAgendaDate(value: string, now: Date): Date | null {
   let year: number;
   let month: number;

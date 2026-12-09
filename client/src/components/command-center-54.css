@@ -778,6 +778,28 @@
   border-top-right-radius: 4px;
 }
 
+.iris54-chat-sources {
+  display: grid;
+  gap: 3px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(148, 163, 184, 0.22);
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.iris54-chat-sources strong {
+  color: #cbd5e1;
+  font-size: 11px;
+}
+
+.iris54-chat-sources a {
+  color: #7dd3fc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .iris54-typing-indicator {
   display: flex;
   gap: 4px;
