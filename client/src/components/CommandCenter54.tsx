@@ -106,25 +106,33 @@ export type ActiveModalView =
 
 type HomeMenuItem =
   | { label: string; href: string }
-  | { label: string; view: Exclude<ActiveModalView, null> };
+  | { label: string; view: Exclude<ActiveModalView, null> }
+  | { label: string; action: "theme" };
 
-const homeMenuItems: HomeMenuItem[] = [
-  { label: "Catálogo", href: "/catalogo" },
-  { label: "Comercial", href: "/comercial" },
-  { label: "Configurações", href: "/configuracoes" },
-  { label: "Conexões", href: "/conexoes" },
-  { label: "Diagnóstico", href: "/diagnostico" },
-  { label: "Documentos e contratos", href: "/documentos" },
-  { label: "Google Drive", href: "/google" },
-  { label: "Intérprete", href: "/interprete" },
-  { label: "Laboratório local", href: "/laboratorio" },
-  { label: "Mídia", href: "/midia" },
-  { label: "Notas", href: "/offline" },
-  { label: "Perfil e preferências", href: "/perfil" },
-  { label: "Saúde", view: "saude" },
-  { label: "Saúde da operação", href: "/operacao" },
-  { label: "Segurança", href: "/seguranca" },
-];
+const getHomeMenuItems = (theme: string): HomeMenuItem[] => {
+  const items: HomeMenuItem[] = [
+    { label: "Catálogo", href: "/catalogo" },
+    { label: "Comercial", href: "/comercial" },
+    { label: "Configurações", href: "/configuracoes" },
+    { label: "Conexões", href: "/conexoes" },
+    { label: "Diagnóstico", href: "/diagnostico" },
+    { label: "Documentos e contratos", href: "/documentos" },
+    { label: "Google Drive", href: "/google" },
+    { label: "Intérprete", href: "/interprete" },
+    { label: "Laboratório local", href: "/laboratorio" },
+    { label: "Mídia", href: "/midia" },
+    { label: "Notas", href: "/offline" },
+    { label: "Perfil e preferências", href: "/perfil" },
+    { label: "Saúde", view: "saude" },
+    { label: "Saúde da operação", href: "/operacao" },
+    { label: "Segurança", href: "/seguranca" },
+    {
+      label: theme === "dark" ? "Ativar modo claro" : "Ativar modo escuro",
+      action: "theme",
+    },
+  ];
+  return items.sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+};
 
 export type RadarItem = {
   id: number;
@@ -394,11 +402,15 @@ export default function CommandCenter54() {
 
   const openHomeMenuItem = (item: HomeMenuItem) => {
     setMenuOpen(false);
+    if ("action" in item && item.action === "theme") {
+      toggleTheme?.();
+      return;
+    }
     if ("view" in item) {
       setActiveView(item.view);
       return;
     }
-    navigate(item.href);
+    if ("href" in item) navigate(item.href);
   };
 
   const calendarRequestRef = useRef(0);
@@ -1918,7 +1930,7 @@ export default function CommandCenter54() {
               className="iris54-module-menu"
               role="menu"
             >
-              {homeMenuItems.map((item) => (
+              {getHomeMenuItems(theme).map((item) => (
                 <button
                   key={item.label}
                   type="button"
@@ -1939,27 +1951,6 @@ export default function CommandCenter54() {
                   {item.label}
                 </button>
               ))}
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => {
-                  toggleTheme?.();
-                  setMenuOpen(false);
-                }}
-                style={{
-                  padding: "10px 12px",
-                  border: 0,
-                  borderRadius: 10,
-                  color: "#cbd5e1",
-                  background: "rgba(14, 26, 48, 0.72)",
-                  textAlign: "center",
-                  fontSize: 13,
-                  fontFamily: "inherit",
-                  cursor: "pointer",
-                }}
-              >
-                {theme === "dark" ? "Ativar modo claro" : "Ativar modo escuro"}
-              </button>
             </div>
           )}
         </section>
