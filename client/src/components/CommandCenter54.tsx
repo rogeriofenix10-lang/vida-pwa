@@ -109,7 +109,6 @@ type HomeMenuItem =
   | { label: string; view: Exclude<ActiveModalView, null> };
 
 const homeMenuItems: HomeMenuItem[] = [
-  { label: "Tarefas", view: "radar" },
   { label: "Documentos e contratos", href: "/documentos" },
   { label: "Catálogo", href: "/catalogo" },
   { label: "Comercial", href: "/comercial" },
