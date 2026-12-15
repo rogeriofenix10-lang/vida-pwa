@@ -109,21 +109,21 @@ type HomeMenuItem =
   | { label: string; view: Exclude<ActiveModalView, null> };
 
 const homeMenuItems: HomeMenuItem[] = [
-  { label: "Documentos e contratos", href: "/documentos" },
   { label: "Catálogo", href: "/catalogo" },
   { label: "Comercial", href: "/comercial" },
-  { label: "Notas", href: "/offline" },
-  { label: "Google Drive", href: "/google" },
-  { label: "Mídia", href: "/midia" },
-  { label: "Segurança", href: "/seguranca" },
-  { label: "Diagnóstico", href: "/diagnostico" },
   { label: "Configurações", href: "/configuracoes" },
-  { label: "Intérprete", href: "/interprete" },
   { label: "Conexões", href: "/conexoes" },
-  { label: "Perfil e preferências", href: "/perfil" },
-  { label: "Saúde da operação", href: "/operacao" },
+  { label: "Diagnóstico", href: "/diagnostico" },
+  { label: "Documentos e contratos", href: "/documentos" },
+  { label: "Google Drive", href: "/google" },
+  { label: "Intérprete", href: "/interprete" },
   { label: "Laboratório local", href: "/laboratorio" },
+  { label: "Mídia", href: "/midia" },
+  { label: "Notas", href: "/offline" },
+  { label: "Perfil e preferências", href: "/perfil" },
   { label: "Saúde", view: "saude" },
+  { label: "Saúde da operação", href: "/operacao" },
+  { label: "Segurança", href: "/seguranca" },
 ];
 
 export type RadarItem = {
