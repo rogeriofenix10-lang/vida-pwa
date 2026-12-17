@@ -310,17 +310,20 @@ export function toBusinessRemoteRow(record: BusinessRecord, storageKey = record.
 
 export function filterBusinessClients(
   records: readonly BusinessRecord[],
-  filters: { name?: string; group?: string; city?: string; state?: string; segment?: string; source?: string },
+  filters: { name?: string; legalName?: string; document?: string; group?: string; city?: string; state?: string; segment?: string; source?: string },
 ) {
   const match = (value: unknown, query?: string) => !query?.trim() ||
     normalizedText(value).includes(normalizedText(query));
   return records.filter((record) => record.kind === "cliente" &&
     match([record.name, record.legalName, record.tradeName, record.company].filter(Boolean).join(" "), filters.name) &&
+    match(clientValue(record, "legalName"), filters.legalName) &&
+    match(clientValue(record, "document"), filters.document) &&
     match(record.economicGroup, filters.group) &&
     match(record.city, filters.city) &&
     match(record.state, filters.state) &&
     match(clientValue(record, "segment"), filters.segment) &&
-    match([record.importFileName, record.sourceName, record.sourceType].filter(Boolean).join(" "), filters.source));
+    match([record.importFileName, record.sourceName, record.sourceType].filter(Boolean).join(" "), filters.source))
+    .sort((left, right) => businessClientDisplayName(left).localeCompare(businessClientDisplayName(right), "pt-BR", { sensitivity: "base" }));
 }
 
 export function businessClientExportRows(records: readonly BusinessRecord[]) {
@@ -355,7 +358,7 @@ export function businessClientExportCsv(records: readonly BusinessRecord[]) {
 
 export function businessClientExportJson(
   records: readonly BusinessRecord[],
-  filters: { name?: string; group?: string; city?: string; state?: string; segment?: string; source?: string } = {},
+  filters: { name?: string; legalName?: string; document?: string; group?: string; city?: string; state?: string; segment?: string; source?: string } = {},
 ) {
   return {
     format: "iris-business-clients",

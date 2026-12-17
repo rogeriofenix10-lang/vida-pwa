@@ -230,7 +230,7 @@ export default function BusinessHub() {
   const [files, setFiles] = useState<BusinessImportFile[]>([]);
   const [draft, setDraft] = useState<Draft>(newDraft);
   const [attachment, setAttachment] = useState<File | null>(null);
-  const [filters, setFilters] = useState({ name: "", group: "", city: "", state: "", segment: "", source: "" });
+  const [filters, setFilters] = useState({ name: "", legalName: "", document: "", group: "", city: "", state: "", segment: "", source: "" });
   const [operationQuery, setOperationQuery] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -655,7 +655,9 @@ export default function BusinessHub() {
     <section className="business-section business-portfolio">
       <div className="business-section-heading"><div><span className="eyebrow">CARTEIRA</span><h2><UsersRound size={20} /> Clientes ({clients.length})</h2></div><div className="business-export-actions"><Button type="button" variant="outline" disabled={!clients.length} onClick={exportCsv}><Download size={14} /> CSV filtrado</Button><Button type="button" variant="outline" disabled={!clients.length} onClick={exportJson}><Download size={14} /> JSON filtrado</Button><Button type="button" variant="outline" disabled={!clients.length} onClick={() => void exportPdf()}><FileText size={14} /> PDF filtrado</Button></div></div>
       <div className="business-filters">
-        <label><span>Nome</span><input value={filters.name} onChange={(event) => setFilter("name", event.target.value)} placeholder="Filtrar nome" /></label>
+        <label><span>Nome / fantasia</span><input value={filters.name} onChange={(event) => setFilter("name", event.target.value)} placeholder="Filtrar nome ou fantasia" /></label>
+        <label><span>Razão social</span><input value={filters.legalName} onChange={(event) => setFilter("legalName", event.target.value)} placeholder="Filtrar razão social" /></label>
+        <label><span>CNPJ / CPF</span><input value={filters.document} onChange={(event) => setFilter("document", event.target.value)} placeholder="Filtrar CNPJ ou CPF" /></label>
         <label><span>Grupo econômico</span><input value={filters.group} onChange={(event) => setFilter("group", event.target.value)} placeholder="Filtrar grupo" /></label>
         <label><span>Cidade</span><input value={filters.city} onChange={(event) => setFilter("city", event.target.value)} placeholder="Filtrar cidade" /></label>
         <label><span>Estado / UF</span><input value={filters.state} onChange={(event) => setFilter("state", event.target.value)} placeholder="Filtrar estado" /></label>
