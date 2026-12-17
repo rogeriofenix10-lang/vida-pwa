@@ -366,6 +366,27 @@ export default function BusinessHub() {
     }
   };
 
+  const removeImportedClients = async (file: BusinessImportFile) => {
+    if (file.purpose !== "client-import") return;
+    const imported = items.filter((item) => item.kind === "cliente" && item.importFileHash === file.hash);
+    if (!imported.length) {
+      setMessage("Nenhum cliente desta planilha está salvo na carteira local.");
+      return;
+    }
+    if (!window.confirm(`Excluir ${imported.length} cliente(s) importado(s) de “${file.name}” somente deste dispositivo? O original será preservado e os dados remotos não serão apagados.`)) return;
+    try {
+      const importedIds = new Set(imported.map((item) => item.id));
+      const next = items.filter((item) => !importedIds.has(item.id));
+      await writeBusinessRecords(next);
+      setItems(next);
+      setEdit((current) => current && importedIds.has(current.id) ? null : current);
+      setSelectedClientId((current) => current && importedIds.has(current) ? null : current);
+      setMessage(`${imported.length} cliente(s) desta planilha foram removidos da carteira local. O original foi preservado e nenhum dado remoto foi apagado.`);
+    } catch (error) {
+      setMessage(error instanceof Error ? `Não foi possível excluir os clientes importados: ${error.message}` : "Não foi possível excluir os clientes importados.");
+    }
+  };
+
   const downloadRecordFile = async (item: BusinessRecord) => {
     const localFile = files.find((entry) => entry.id === item.localFileId);
     if (localFile?.blob instanceof Blob) {
@@ -659,7 +680,7 @@ export default function BusinessHub() {
 
     <section className="business-section business-originals">
       <div className="business-section-heading"><div><span className="eyebrow">ARQUIVO LOCAL</span><h2><FileDown size={19} /> Originais preservados ({files.length})</h2></div><small>Os arquivos permanecem no IndexedDB deste dispositivo.</small></div>
-      {files.length === 0 ? <p className="business-empty">Nenhum original comercial arquivado ainda.</p> : <div className="business-file-list">{files.map((file) => <div className="business-file-row" key={file.id}><span><strong>{file.name}</strong><small>{bytesLabel(file.size)} · SHA-256 {file.hash.slice(0, 12)}… · {file.purpose === "client-import" ? "Relação de clientes" : "Anexo comercial"}</small></span><Button type="button" size="sm" variant="outline" onClick={() => downloadBlob(file.name, file.blob, file.mime)}><Download size={14} /> Baixar original</Button></div>)}</div>}
+      {files.length === 0 ? <p className="business-empty">Nenhum original comercial arquivado ainda.</p> : <div className="business-file-list">{files.map((file) => <div className="business-file-row" key={file.id}><span><strong>{file.name}</strong><small>{bytesLabel(file.size)} · SHA-256 {file.hash.slice(0, 12)}… · {file.purpose === "client-import" ? "Relação de clientes" : "Anexo comercial"}</small></span><div className="business-row-actions">{file.purpose === "client-import" && <Button type="button" size="sm" variant="outline" onClick={() => void removeImportedClients(file)}>Excluir clientes desta planilha</Button>}<Button type="button" size="sm" variant="outline" onClick={() => downloadBlob(file.name, file.blob, file.mime)}><Download size={14} /> Baixar original</Button></div></div>)}</div>}
     </section>
 
     <section className="business-section business-operations">
