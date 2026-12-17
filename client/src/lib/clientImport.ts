@@ -70,6 +70,7 @@ export function businessFieldForHeader(header: unknown): BusinessClientField | u
   const exact = aliasLookup.get(normalized);
   if (exact) return exact;
   if (normalized.includes("razao social")) return "legalName";
+  if (normalized.includes("nome fantasia representante")) return undefined;
   if (normalized.includes("nome fantasia")) return "tradeName";
   if (normalized.includes("grupo economico")) return "economicGroup";
   if (/\b(?:cnpj|cpf)\b/.test(normalized)) return "document";
@@ -156,11 +157,25 @@ function headerFieldCount(row: readonly unknown[]) {
   return row.filter((cell) => businessFieldForHeader(cell)).length;
 }
 
+function trimEmptyTail(row: readonly unknown[]) {
+  let end = row.length;
+  while (end > 0 && !valueToText(row[end - 1])) end -= 1;
+  return row.slice(0, end);
+}
+
+function isSummaryRow(row: readonly unknown[]) {
+  const first = valueToText(row.find((cell) => valueToText(cell)));
+  return normalizeLabel(first) === "total geral";
+}
+
 export function parseBusinessRows(rows: readonly (readonly unknown[])[]): BusinessClientCandidate[] {
   const nonEmpty = rows.filter((row) => row.some((cell) => valueToText(cell)));
   if (!nonEmpty.length) return [];
   if (nonEmpty.length > MAX_IMPORT_ROWS) throw new Error(`O arquivo ultrapassa ${MAX_IMPORT_ROWS.toLocaleString("pt-BR")} linhas. Divida-o em lotes; nenhuma linha foi descartada silenciosamente.`);
-  const headers = nonEmpty[0];
+  // Exportações comerciais podem ter título, filtros ou metadados antes do cabeçalho.
+  const headerIndex = nonEmpty.findIndex((row, index) => index < 50 && headerFieldCount(row) >= 1);
+  if (headerIndex < 0) return [];
+  const headers = trimEmptyTail(nonEmpty[headerIndex]);
   if (headers.length > MAX_IMPORT_COLUMNS) throw new Error("O arquivo ultrapassa 300 colunas. Divida-o antes de importar.");
   const headerNames = headers.map(valueToText);
   if (headerNames.some((name) => !name) || new Set(headerNames.map(normalizeLabel)).size !== headerNames.length) {
@@ -168,10 +183,13 @@ export function parseBusinessRows(rows: readonly (readonly unknown[])[]): Busine
   }
   const recognized = headerFieldCount(headers);
   if (recognized < 1) return [];
-  if (nonEmpty.length - 1 > MAX_IMPORT_CLIENTS) throw new Error("O lote ultrapassa 10.000 clientes. Divida-o; nenhum cliente foi importado parcialmente.");
-  return nonEmpty.slice(1).map((row, index) => {
-    if (row.length > headers.length) throw new Error(`A linha ${index + 2} tem mais colunas que o cabeçalho. Corrija o arquivo antes de salvar.`);
-    return candidateFromObject(rowCellsToObject(headers, row), index + 2);
+  const dataRows = nonEmpty.slice(headerIndex + 1).filter((row) => !isSummaryRow(row));
+  if (dataRows.length > MAX_IMPORT_CLIENTS) throw new Error("O lote ultrapassa 10.000 clientes. Divida-o; nenhum cliente foi importado parcialmente.");
+  return dataRows.map((rawRow, index) => {
+    const sourceLine = headerIndex + index + 2;
+    const row = trimEmptyTail(rawRow);
+    if (row.length > headers.length) throw new Error(`A linha ${sourceLine} tem mais colunas que o cabeçalho. Corrija o arquivo antes de salvar.`);
+    return candidateFromObject(rowCellsToObject(headers, row), sourceLine);
   }).filter((candidate) => BUSINESS_CLIENT_FIELDS.some((field) => candidate.values[field]) || Object.keys(candidate.extraFields).length > 0);
 }
 

@@ -54,6 +54,24 @@ describe("importação local da carteira de clientes", () => {
     expect(client.values.document).toBeUndefined();
   });
 
+  it("ignora títulos e metadados antes do cabeçalho de uma exportação comercial", () => {
+    const [client] = parseBusinessRows([
+      ["Dados cadastrais de clientes por representante", "Dados cadastrais de clientes por representante"],
+      ["Representante: ROGERIO; Marca: MORMAII; Processado em: 04/12/2026"],
+      ["Nome Fantasia Representante Venda", "Cod Cliente", "Cliente", "Nome Fantasia Cliente", "Endereco", "Cidade", "Uf", "Telefone", "Email"],
+      ["ROGERIO - PR INT", 17, "MARCIA DIAS GOLDONI", "DIAS E GOLDONI LDA", "AV JULIO ASSIS CAVALHEIRO", "FRANCISCO BELTRÃO", "PR", "4635231811", "calcebel@msn.com"],
+    ]);
+    expect(client.values).toMatchObject({
+      name: "MARCIA DIAS GOLDONI",
+      tradeName: "DIAS E GOLDONI LDA",
+      address: "AV JULIO ASSIS CAVALHEIRO",
+      city: "FRANCISCO BELTRÃO",
+      state: "PR",
+      phone: "4635231811",
+      email: "calcebel@msn.com",
+    });
+  });
+
   it("classifica registros comerciais pelo Tipo e preserva valor desconhecido para confirmação", () => {
     const [order] = parseBusinessRows([
       ["Tipo", "Nome", "Valor", "Status", "Número do pedido"],
