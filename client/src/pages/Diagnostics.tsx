@@ -179,10 +179,16 @@ export default function Diagnostics() {
         },
         {
           label: language === "pt-BR" ? "Cache do PWA" : "PWA cache",
-          status: shellCacheReady ? "success" : serviceWorkerActive ? "warning" : "info",
+          status: shellCacheReady ? "success" : "info",
           detail: shellCacheReady
             ? (language === "pt-BR" ? "Página, manifesto e os dois ícones foram encontrados no cache Iris." : "Page, manifest and both icons were found in the Iris cache.")
-            : (language === "pt-BR" ? "O shell offline ainda não foi confirmado no cache Iris." : "The offline shell was not confirmed in the Iris cache yet."),
+            : (language === "pt-BR"
+              ? (serviceWorkerActive
+                ? "O Service Worker está ativo; o cache offline será confirmado após o primeiro ciclo de instalação/atualização."
+                : "O shell offline ainda não foi confirmado; instale ou atualize o PWA para executar este teste.")
+              : (serviceWorkerActive
+                ? "The Service Worker is active; offline cache will be confirmed after the first install/update cycle."
+                : "The offline shell is not confirmed; install or update the PWA to run this check.")),
         },
         {
           label: "IndexedDB",

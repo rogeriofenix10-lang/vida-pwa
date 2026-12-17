@@ -315,75 +315,56 @@ export default function IrisHealthCenter({ onClose }: IrisHealthCenterProps) {
   // Upload real de laudo médico (PDF, JPG, PNG) com fallback de demonstração
   const handleFileUpload = async (files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const file = files[0];
-    const extension = file.name.split(".").pop()?.toLowerCase();
-
-    if (!["pdf", "jpg", "jpeg", "png"].includes(extension || "")) {
-      showNotification("Formato não suportado. Por favor, envie arquivos em PDF, JPG ou PNG.", "error");
-      return;
-    }
-
-    if (file.size > 12 * 1024 * 1024) {
-      showNotification("O arquivo deve ter no máximo 12 MB.", "error");
-      return;
-    }
-
-    if (!isAuthenticated) {
-      setIsUploading(true);
-      setTimeout(() => {
-        setIsUploading(false);
-        const newDemoExam = {
-          id: Date.now(),
-          fileName: file.name,
-          fileFormat: (extension === "pdf" ? "pdf" : "jpg") as HealthSupportedFormat,
-          laboratory: "Laboratório Externo",
-          doctorName: "Dr. Médico Assistente",
-          examDate: new Date().toISOString().slice(0, 10),
-          markersCount: 2,
-          status: "processado",
-          createdAt: new Date().toISOString(),
-        };
-        setDemoExams((prev) => [newDemoExam, ...prev]);
-        showNotification(
-          `Exame "${file.name}" lido e processado na demonstração! Para persistência definitiva com criptografia em nuvem, conecte sua conta.`,
-          "success"
-        );
-      }, 900);
-      return;
-    }
-
     setIsUploading(true);
     try {
-      const reader = new FileReader();
-      reader.onload = async () => {
-        try {
-          const dataUrl = reader.result as string;
-          const [, base64Data = ""] = dataUrl.split(",");
-
-          const res = await uploadMutation.mutateAsync({
+      const selected = Array.from(files);
+      const validFiles = selected.filter((file) => {
+        const extension = file.name.split(".").pop()?.toLowerCase();
+        return ["pdf", "jpg", "jpeg", "png"].includes(extension || "") && file.size <= 12 * 1024 * 1024;
+      });
+      if (!validFiles.length) {
+        showNotification("Nenhum arquivo válido. Use PDF, JPG ou PNG de até 12 MB.", "error");
+        return;
+      }
+      const rejected = selected.length - validFiles.length;
+      if (!isAuthenticated) {
+        const now = Date.now();
+        const newDemoExams = validFiles.map((file, index) => {
+          const extension = file.name.split(".").pop()?.toLowerCase();
+          return {
+            id: now + index,
             fileName: file.name,
-            mimeType: file.type || "application/octet-stream",
-            base64Data,
-          });
-
-          await invalidateHealthData();
-          showNotification(
-            `Exame "${file.name}" processado com sucesso! ${res.markersExtracted} biomarcadores identificados e catalogados.`,
-            "success"
-          );
-        } catch (err) {
-          showNotification(
-            err instanceof Error ? err.message : "Erro ao processar exame.",
-            "error"
-          );
-        } finally {
-          setIsUploading(false);
-        }
-      };
-      reader.readAsDataURL(file);
+            fileFormat: (extension === "pdf" ? "pdf" : "jpg") as HealthSupportedFormat,
+            laboratory: "Laboratório Externo",
+            doctorName: "Dr. Médico Assistente",
+            examDate: new Date().toISOString().slice(0, 10),
+            markersCount: 2,
+            status: "processado",
+            createdAt: new Date().toISOString(),
+          };
+        });
+        setDemoExams((prev) => [...newDemoExams, ...prev]);
+        showNotification(`${newDemoExams.length} exame(s) lido(s) e processado(s)${rejected ? `; ${rejected} arquivo(s) recusado(s)` : ""}.`, "success");
+        return;
+      }
+      let processed = 0;
+      for (const file of validFiles) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(String(reader.result ?? ""));
+          reader.onerror = () => reject(reader.error ?? new Error("Falha na leitura do arquivo."));
+          reader.readAsDataURL(file);
+        });
+        const [, base64Data = ""] = dataUrl.split(",");
+        await uploadMutation.mutateAsync({ fileName: file.name, mimeType: file.type || "application/octet-stream", base64Data });
+        processed += 1;
+      }
+      await invalidateHealthData();
+      showNotification(`${processed} exame(s) processado(s) com sucesso${rejected ? `; ${rejected} arquivo(s) recusado(s)` : ""}.`, "success");
     } catch (err) {
+      showNotification(err instanceof Error ? err.message : "Falha na leitura ou processamento dos exames.", "error");
+    } finally {
       setIsUploading(false);
-      showNotification("Falha na leitura do arquivo.", "error");
     }
   };
 
@@ -936,6 +917,7 @@ export default function IrisHealthCenter({ onClose }: IrisHealthCenterProps) {
               ref={fileInputRef}
               style={{ display: "none" }}
               accept=".pdf,.jpg,.jpeg,.png"
+              multiple
               onChange={(e) => void handleFileUpload(e.target.files)}
             />
             <div className="iris-health-dropzone-icon">
@@ -945,8 +927,8 @@ export default function IrisHealthCenter({ onClose }: IrisHealthCenterProps) {
               {isUploading ? "Processando e extraindo biomarcadores..." : "Adicionar Exame para Leitura Inteligente"}
             </strong>
             <p>
-              Arraste e solte o arquivo aqui ou clique para selecionar. A Iris identificará data, laboratório
-              e biomarcadores clínicos de forma automática e confidencial.
+              Arraste e solte um ou vários arquivos aqui ou clique para selecionar. A Iris identificará data,
+              laboratório e biomarcadores clínicos de forma automática e confidencial.
             </p>
             <div className="iris-health-formats-badge">
               <span className="iris-health-format-chip">PDF</span>
