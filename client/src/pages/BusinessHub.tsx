@@ -85,10 +85,47 @@ const labels: Record<BusinessKind, string> = {
   inadimplencia: "Inadimplência",
 };
 const newDraft = (): Draft => ({ kind: "cliente", name: "", company: "", amount: "", status: "aberto", notes: "" });
+const BUSINESS_RECORDS_SNAPSHOT_KEY = "iris.businessRecords.snapshot";
 const money = (value: number) => value.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const bytesLabel = (bytes: number) => bytes < 1024 * 1024
   ? `${(bytes / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 0 })} KB`
   : `${(bytes / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB`;
+
+function readBusinessRecordsSnapshot(): BusinessRecord[] {
+  try {
+    const parsed: unknown = JSON.parse(localStorage.getItem(BUSINESS_RECORDS_SNAPSHOT_KEY) || "null");
+    return Array.isArray(parsed) ? parsed.filter((item): item is BusinessRecord => Boolean(item && typeof item === "object" && typeof (item as BusinessRecord).id === "string")) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeBusinessRecordsSnapshot(records: readonly BusinessRecord[]) {
+  try {
+    localStorage.setItem(BUSINESS_RECORDS_SNAPSHOT_KEY, JSON.stringify(records));
+  } catch {
+    // IndexedDB continua sendo a fonte principal; o snapshot é somente recuperação.
+  }
+}
+
+async function readBusinessRecordsSafe() {
+  const stored = await readLocal<BusinessRecord[]>("businessRecords", []);
+  if (Array.isArray(stored) && stored.length > 0) {
+    writeBusinessRecordsSnapshot(stored);
+    return stored;
+  }
+  const snapshot = readBusinessRecordsSnapshot();
+  if (snapshot.length > 0) {
+    try { await writeLocal("businessRecords", snapshot); } catch { /* a carteira ainda pode ser exibida pelo snapshot */ }
+    return snapshot;
+  }
+  return [];
+}
+
+async function writeBusinessRecords(records: BusinessRecord[]) {
+  await writeLocal("businessRecords", records);
+  writeBusinessRecordsSnapshot(records);
+}
 
 function clientValuesFromRecord(record: BusinessRecord): BusinessClientValues {
   const values: BusinessClientValues = {};
@@ -207,7 +244,7 @@ export default function BusinessHub() {
     let active = true;
     const loadLocal = () => {
       void Promise.all([
-        readLocal<BusinessRecord[]>("businessRecords", []),
+        readBusinessRecordsSafe(),
         readLocal<BusinessImportFile[]>("businessImportFiles", []),
       ]).then(([localItems, localFiles]) => {
         if (!active) return;
@@ -220,7 +257,7 @@ export default function BusinessHub() {
     const initialLoad = async () => {
       try {
         const [localItems, localFiles] = await Promise.all([
-          readLocal<BusinessRecord[]>("businessRecords", []),
+          readBusinessRecordsSafe(),
           readLocal<BusinessImportFile[]>("businessImportFiles", []),
         ]);
         const local = Array.isArray(localItems) ? localItems : [];
@@ -233,7 +270,7 @@ export default function BusinessHub() {
           if (!active) return;
           const remote = rows.map((row) => parseBusinessRemoteRow(row)).filter((row) => row.id);
           const [latestLocal, latestFiles] = await Promise.all([
-            readLocal<BusinessRecord[]>("businessRecords", []),
+            readBusinessRecordsSafe(),
             readLocal<BusinessImportFile[]>("businessImportFiles", []),
           ]);
           const merged = mergeBusinessRecords(Array.isArray(latestLocal) ? latestLocal : local, remote);
@@ -242,7 +279,7 @@ export default function BusinessHub() {
             setFiles(Array.isArray(latestFiles) ? latestFiles : []);
           }
           if (JSON.stringify(merged) !== JSON.stringify(Array.isArray(latestLocal) ? latestLocal : local)) {
-            await writeLocal("businessRecords", merged);
+            await writeBusinessRecords(merged);
           }
         } catch {
           if (active) setMessage("A consulta remota não ficou disponível; os registros locais continuam acessíveis e intactos.");
@@ -301,6 +338,7 @@ export default function BusinessHub() {
       };
       const next = [item, ...items];
       await writeLocalBatch({ businessRecords: next, businessImportFiles: nextFiles });
+      writeBusinessRecordsSnapshot(next);
       setItems(next);
       setFiles(nextFiles);
       setDraft(newDraft());
@@ -318,7 +356,7 @@ export default function BusinessHub() {
     if (!item || !window.confirm(`Remover “${item.name}” dos registros comerciais deste dispositivo? Arquivos originais e dados remotos não serão apagados.`)) return;
     const next = items.filter((entry) => entry.id !== id);
     try {
-      await writeLocal("businessRecords", next);
+      await writeBusinessRecords(next);
       setItems(next);
       setMessage("Registro removido apenas deste dispositivo; arquivos locais e cópias remotas não foram apagados.");
     } catch (error) {
@@ -408,6 +446,7 @@ export default function BusinessHub() {
     setImportBusy(true);
     try {
       await writeLocalBatch({ businessRecords: nextItems, businessImportFiles: storedFile.files });
+      writeBusinessRecordsSnapshot(nextItems);
       setItems(nextItems);
       setFiles(storedFile.files);
       setReview(null);
@@ -446,7 +485,7 @@ export default function BusinessHub() {
     };
     const next = items.map((item) => item.id === nextItem.id ? nextItem : item);
     try {
-      await writeLocal("businessRecords", next);
+      await writeBusinessRecords(next);
       setItems(next);
       setEdit(null);
       setMessage("Detalhes do cliente atualizados somente neste dispositivo. Sincronização remota requer ação separada.");
@@ -482,7 +521,7 @@ export default function BusinessHub() {
           needsSync: false,
         };
         working = working.map((item) => item.id === synced.id ? synced : item);
-        await writeLocal("businessRecords", working);
+        await writeBusinessRecords(working);
         setItems(working);
         sent += 1;
       }
