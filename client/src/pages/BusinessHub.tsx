@@ -238,6 +238,7 @@ export default function BusinessHub() {
   const [importProgress, setImportProgress] = useState("");
   const [review, setReview] = useState<ImportReview | null>(null);
   const [edit, setEdit] = useState<ClientEdit | null>(null);
+  const [selectedClientId, setSelectedClientId] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
   useEffect(() => {
@@ -297,6 +298,7 @@ export default function BusinessHub() {
   }, []);
 
   const clients = useMemo(() => filterBusinessClients(items, filters), [items, filters]);
+  const selectedClient = useMemo(() => clients.find((client) => client.id === selectedClientId) ?? null, [clients, selectedClientId]);
   const operations = useMemo(() => items.filter((item) => item.kind !== "cliente" &&
     `${item.name} ${item.company} ${item.kind} ${item.notes}`.toLocaleLowerCase("pt-BR").includes(operationQuery.toLocaleLowerCase("pt-BR"))), [items, operationQuery]);
   const reviewCandidates = useMemo(() => review
@@ -639,10 +641,20 @@ export default function BusinessHub() {
         <label><span>Segmento</span><input value={filters.segment} onChange={(event) => setFilter("segment", event.target.value)} placeholder="Filtrar segmento" /></label>
         <label><span>Arquivo de origem</span><input value={filters.source} onChange={(event) => setFilter("source", event.target.value)} placeholder="Filtrar documento original" /></label>
       </div>
-      {clients.length === 0 ? <p className="business-empty">Nenhum cliente salvo corresponde aos filtros. Se você acabou de ler um arquivo, conclua a revisão clicando em <strong>Salvar registros</strong>; ler o arquivo sozinho não grava a carteira.</p> : <div className="business-client-list">{clients.map((client) => <article className="business-client-card" key={client.id}>
-        <div className="business-client-summary"><div><strong>{businessClientDisplayName(client)}</strong><small>{client.legalName || client.company || "Razão social não informada"}{client.tradeName ? ` · ${client.tradeName}` : ""}</small><small>{[client.economicGroup, client.city, client.state, client.segment].filter((value) => typeof value === "string" && value).join(" · ") || "Grupo, cidade, estado e segmento não informados"}</small><small>{[client.document, client.email, client.phone, client.whatsapp].filter((value) => typeof value === "string" && value).join(" · ") || "Documento e contato não informados"}</small>{typeof client.importFileName === "string" && <small>Arquivo original: {client.importFileName}</small>}</div><div className="business-row-actions">{(typeof client.importFileHash === "string" || typeof client.driveWebViewLink === "string") && <Button type="button" size="sm" variant="outline" onClick={() => consultClientOriginal(client)}><FileDown size={14} /> Consultar original</Button>}<Button type="button" size="sm" variant="outline" onClick={() => openClientEditor(client)}>Detalhes / editar</Button><Button type="button" size="icon-sm" variant="ghost" onClick={() => void remove(client.id)} aria-label={`Remover cliente ${businessClientDisplayName(client)}`}><Trash2 size={15} /></Button></div></div>
-        {edit?.id === client.id && <div className="business-client-edit"><div className="business-editor-heading"><strong>Dados completos · alterações só neste dispositivo</strong><Button type="button" size="sm" variant="ghost" onClick={() => setEdit(null)}><X size={14} /> Cancelar</Button></div><BusinessClientEditor prefix={`client-${client.id}`} values={edit.values} extraFields={edit.extraFields} onValuesChange={(values) => setEdit((current) => current ? { ...current, values } : current)} onExtraFieldsChange={(extraFields) => setEdit((current) => current ? { ...current, extraFields } : current)} /><div className="business-edit-actions"><Button type="button" variant="outline" onClick={() => setEdit(null)}>Descartar</Button><Button type="button" onClick={() => void saveClientEdit()}>Salvar alterações locais</Button></div></div>}
-      </article>)}</div>}
+      {clients.length === 0 ? <p className="business-empty">Nenhum cliente salvo corresponde aos filtros. Se você acabou de ler um arquivo, conclua a revisão clicando em <strong>Salvar registros</strong>; ler o arquivo sozinho não grava a carteira.</p> : <div className="business-client-browser">
+        <div className="business-client-scroll" role="listbox" aria-label="Lista de clientes">
+          {clients.map((client) => <button type="button" role="option" aria-selected={selectedClientId === client.id} className={`business-client-option${selectedClientId === client.id ? " is-selected" : ""}`} key={client.id} onClick={() => { setSelectedClientId(client.id); setEdit(null); }}>
+            <strong>{businessClientDisplayName(client)}</strong>
+            <small>{[client.city, client.state].filter(Boolean).join(" · ") || "Localização não informada"}</small>
+          </button>)}
+        </div>
+        <div className="business-client-details" aria-live="polite">
+          {!selectedClient ? <p className="business-empty">Selecione um cliente na lista para consultar todos os dados.</p> : <>
+            <div className="business-client-details-heading"><div><span className="eyebrow">CLIENTE SELECIONADO</span><h3>{businessClientDisplayName(selectedClient)}</h3><small>{selectedClient.importFileName ? `Origem: ${selectedClient.importFileName}` : "Cadastro local"}</small></div><div className="business-row-actions">{(typeof selectedClient.importFileHash === "string" || typeof selectedClient.driveWebViewLink === "string") && <Button type="button" size="sm" variant="outline" onClick={() => consultClientOriginal(selectedClient)}><FileDown size={14} /> Consultar original</Button>}<Button type="button" size="sm" variant="outline" onClick={() => openClientEditor(selectedClient)}>Detalhes / editar</Button><Button type="button" size="icon-sm" variant="ghost" onClick={() => void remove(selectedClient.id)} aria-label={`Remover cliente ${businessClientDisplayName(selectedClient)}`}><Trash2 size={15} /></Button></div></div>
+            {edit?.id === selectedClient.id ? <div className="business-client-edit"><div className="business-editor-heading"><strong>Dados completos · alterações só neste dispositivo</strong><Button type="button" size="sm" variant="ghost" onClick={() => setEdit(null)}><X size={14} /> Cancelar</Button></div><BusinessClientEditor prefix={`client-${selectedClient.id}`} values={edit.values} extraFields={edit.extraFields} onValuesChange={(values) => setEdit((current) => current ? { ...current, values } : current)} onExtraFieldsChange={(extraFields) => setEdit((current) => current ? { ...current, extraFields } : current)} /><div className="business-edit-actions"><Button type="button" variant="outline" onClick={() => setEdit(null)}>Descartar</Button><Button type="button" onClick={() => void saveClientEdit()}>Salvar alterações locais</Button></div></div> : <div className="business-client-data-grid">{BUSINESS_CLIENT_FIELDS.map((field) => <div key={field}><span>{BUSINESS_CLIENT_FIELD_LABELS[field]}</span><strong>{selectedClient[field]?.trim() || "Não informado"}</strong></div>)}{Object.entries(selectedClient.extraFields ?? {}).map(([key, value]) => <div key={`extra-${key}`}><span>{key}</span><strong>{value || "Não informado"}</strong></div>)}</div>}
+          </>}
+        </div>
+      </div>}
     </section>
 
     <section className="business-section business-originals">
